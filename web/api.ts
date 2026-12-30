@@ -19,7 +19,8 @@ export async function uploadPdf(community: string, file: File) {
     method: 'PUT', credentials: 'omit', headers: { 'Content-Type': 'application/pdf' }, body: file
   })
   if (!response.ok) throw new Error('The PDF upload failed. Please try again.')
-  return { uploadId: ticket.uploadId }
+  const { version } = await response.json()
+  return { uploadId: ticket.uploadId, version }
 }
 
 export async function api<T>(path: string, body?: unknown, method = body ? 'POST' : 'GET'): Promise<T> {

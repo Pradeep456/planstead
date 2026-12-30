@@ -1,5 +1,5 @@
-import { StorageClient } from '@supabase/storage-js'
-import { createHash } from 'node:crypto'
+import { StorageClient, type DeleteObjectEntry } from '@supabase/storage-js'
+import { createHash, randomInt } from 'node:crypto'
 import { Readable } from 'node:stream'
 import type { ReadableStream } from 'node:stream/web'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -8,6 +8,13 @@ import { maxPdfBytes } from '../shared.ts'
 const files = 'planstead-files'
 const uploads = 'planstead-uploads'
 export type StoredFile = string | Uint8Array
+export type StagedUpload = DeleteObjectEntry
+
+// Even concurrently issued, unused and replayed URLs address only these four
+// objects across all of a builder's communities. Each is capped at 40 MiB.
+export function uploadPaths(owner: string) {
+  return [0, 1, 2, 3].map(slot => owner + '-' + slot + '.pdf')
+}
 
 export function sourcePath(owner: string, bytes: Buffer, extension: 'pdf' | 'jpg') {
   const hash = createHash('sha256').update(bytes).digest('hex')
@@ -82,20 +89,30 @@ export class SupabaseFiles {
     }
   }
 
-  async uploadUrl(path: string) {
+  async uploadUrl(owner: string) {
+    const bucket = this.client.from(uploads)
     // Reclaim abandoned uploads after the two-hour signed URL lifetime.
-    const { data: pending } = await this.client.from(uploads).list('', {
+    const { data: pending } = await bucket.list('', {
       limit: 100, sortBy: { column: 'created_at', order: 'asc' }
     })
-    const expired = pending?.filter(item => item.created_at && Date.parse(item.created_at) < Date.now() - 3 * 3600_000)
-    if (expired?.length) await this.remove(expired.map(item => item.name), true)
-    const { data, error } = await this.client.from(uploads).createSignedUploadUrl(path, { upsert: false })
+    const expired = pending?.flatMap(item =>
+      item.version && item.created_at && Date.parse(item.created_at) < Date.now() - 3 * 3600_000
+        ? [{ path: item.name, versionId: item.version }] : [])
+    if (expired?.length) await this.remove(expired, true)
+
+    const current = await bucket.list('', { search: owner + '-' })
+    if (current.error) throw storageError('upload lookup', current.error)
+    const available = uploadPaths(owner).filter(path => !current.data.some(item => item.name === path))
+    if (!available.length) return
+    const path = available[randomInt(available.length)]
+    const { data, error } = await bucket.createSignedUploadUrl(path, { upsert: false })
     if (error) throw storageError('signing', error)
-    return data.signedUrl
+    return { path, uploadUrl: data.signedUrl }
   }
 
-  async readUpload(path: string) {
-    const { data, error } = await this.client.from(uploads).download(path)
+  async readUpload(upload: StagedUpload) {
+    const { path, versionId } = typeof upload === 'string' ? { path: upload, versionId: undefined } : upload
+    const { data, error } = await this.client.from(uploads).download(path, { versionId })
     if (error && (Number(error.statusCode) === 404 || /not found/i.test(error.message))) return
     if (error) throw storageError('staging download', error)
     return Buffer.from(await data.arrayBuffer())
@@ -126,7 +143,7 @@ export class SupabaseFiles {
     throw storageError('upload', error)
   }
 
-  async remove(paths: string[], staging = false) {
+  async remove(paths: DeleteObjectEntry[], staging = false) {
     const { error } = await this.client.from(staging ? uploads : files).remove(paths)
     if (error) throw storageError('cleanup', error)
   }

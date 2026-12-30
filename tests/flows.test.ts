@@ -118,20 +118,27 @@ test('builder sign-in, private intake, revision round, reuse and revocable shari
   await other(uploads, { size: pdf.length }, 404)
   await owner(uploads, { size: 40 * 1024 * 1024 + 1 }, 400)
   const ticket = await owner(uploads, { size: pdf.length })
+  const receipt: { uploadId: string; version?: string } = { uploadId: ticket.uploadId }
   if (store.storage) {
     assert.equal(new URL(ticket.uploadUrl).origin, store.storage.origin)
+    const tickets = await Promise.all(Array.from({ length: 5 }, () => owner(uploads, { size: pdf.length })))
+    const paths = new Set(tickets.map(item => new URL(item.uploadUrl).pathname))
+    assert.ok(paths.size <= 4, 'Outstanding tickets must target at most four staging paths per builder')
     const uploaded = await fetch(ticket.uploadUrl, { method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, body: pdf })
     assert.equal(uploaded.status, 200)
-    await other(intake, { uploadId: ticket.uploadId }, 404)
+    receipt.version = (await uploaded.json()).version
+    assert.ok(receipt.version)
+    await owner(intake, { ...receipt, version: randomUUID() }, 404)
+    await other(intake, receipt, 404)
     const otherSite = await other('/communities', community, 201)
-    await other('/communities/' + otherSite.id + '/sources', { uploadId: ticket.uploadId }, 404)
+    await other('/communities/' + otherSite.id + '/sources', receipt, 404)
   } else {
     assert.equal(ticket.uploadUrl, null)
   }
   await other(intake, pdf, 404)
   await owner(intake, Buffer.from('hello'), 400)
-  const source = await owner(intake, store.storage ? { uploadId: ticket.uploadId } : pdf, 201)
-  if (store.storage) await owner(intake, { uploadId: ticket.uploadId }, 404)
+  const source = await owner(intake, store.storage ? receipt : pdf, 201)
+  if (store.storage) await owner(intake, receipt, 404)
   await owner(intake, pdf, 409)
   assert.equal(await owner('/sources/' + source.id), pdf.toString())
   await other('/sources/' + source.id, undefined, 404)

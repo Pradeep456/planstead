@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
-import type { StoredFile } from './storage.ts'
+import { uploadPaths, type StagedUpload, type StoredFile } from './storage.ts'
 import { raw, type Router } from 'express'
 import { z } from 'zod'
 import { leadStatuses, maxPdfBytes } from '../shared.ts'
@@ -71,8 +71,13 @@ export async function saveSource(store: Store, owner: string, community: string,
   })
 }
 
-function uploadPath(owner: string, community: string, upload: string) {
-  return owner + '-' + community + '-' + upload + '.pdf'
+function stagedUpload(owner: string, community: string, body: { uploadId: unknown; version?: unknown }): StagedUpload {
+  // Honor in-flight URLs issued before staging paths became reusable.
+  if (body.version === undefined) return owner + '-' + community + '-' + z.uuid().parse(body.uploadId) + '.pdf'
+  const path = uploadPaths(owner).find(candidate => digest(community + candidate) === body.uploadId)
+  // Address the exact version returned by Supabase so a late retry cannot
+  // read or delete a different PDF that has since reused this builder's slot.
+  return { path: required(path, 'Upload unavailable.'), versionId: z.uuid().parse(body.version) }
 }
 
 export function builderRoutes(router: Router, store: Store) {
@@ -108,9 +113,9 @@ export function builderRoutes(router: Router, store: Store) {
     const community = await store.community(owner, req.params.id)
     z.number().int().positive().max(maxPdfBytes).parse(req.body?.size)
     if (!store.storage) return res.json({ uploadUrl: null })
-    const uploadId = randomUUID()
-    const uploadUrl = await store.storage.uploadUrl(uploadPath(owner, community.id, uploadId))
-    res.json({ uploadId, uploadUrl })
+    const ticket = await store.storage.uploadUrl(owner)
+    if (!ticket) throw new Problem(429, 'Four PDF uploads are pending. Finish an upload or try again later.')
+    res.json({ uploadId: digest(community.id + ticket.path), uploadUrl: ticket.uploadUrl })
   })
 
   router.post('/communities/:id/sources', async (req, _res, next) => {
@@ -121,11 +126,10 @@ export function builderRoutes(router: Router, store: Store) {
     const community = await store.community(owner, req.params.id)
     if (req.is('application/pdf') || req.body?.uploadId !== undefined) {
       const title = z.string().trim().max(255).min(1).parse(req.query.name || 'Floor plans.pdf')
-      let staged: string | undefined
+      let staged: StagedUpload | undefined
       if (!req.is('application/pdf')) {
         if (!store.storage) throw new Problem(400, 'Direct upload unavailable.')
-        // Derive the only acceptable path from the authenticated owner and community.
-        staged = uploadPath(owner, community.id, z.uuid().parse(req.body.uploadId))
+        staged = stagedUpload(owner, community.id, req.body)
       }
       const file: Buffer = staged ? required(await store.storage!.readUpload(staged), 'Upload unavailable.') : req.body
       // Keep validated bytes in a separate private bucket. A reused upload

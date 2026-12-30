@@ -39,7 +39,7 @@ Supply `GEMINI_API_KEY` to the server through your process environment before st
 
 The hosted app uses a dedicated Supabase project. PostgreSQL stores builder accounts, password hashes, sessions, communities, plan metadata, reviews, buyer links, chat history and leads in the private `planstead` schema. The server uses the `planstead_app` role and checks ownership or the buyer's share on each request. Keep the schema out of the exposed Data API schemas. The existing Planstead sign-in and session cookies continue to work.
 
-Builders upload PDFs up to 40 MiB directly to the private `planstead-uploads` bucket using a temporary signed URL. The server validates the file, saves the accepted bytes under a separate immutable path in `planstead-files` and removes the staging object. New upload requests also clean up abandoned staging files. Drawings, generated images and compressed HTML tours use the same permanent bucket. The seven bundled sample tours ship with the application.
+Builders upload PDFs up to 40 MiB directly to the private `planstead-uploads` bucket using a temporary signed URL. Each builder can have four pending PDFs across all communities. The server validates the uploaded version, saves the accepted bytes under a separate immutable path in `planstead-files` and removes that version from staging. New requests reclaim uploads abandoned for over three hours. Drawings, generated images and compressed HTML tours use the same permanent bucket. The seven bundled sample tours ship with the application.
 
 Supply the following values through the server's environment. Configure the three Supabase variables together for the server and studio. Keep credentials out of client-side variables, including all `VITE_*` variables.
 
