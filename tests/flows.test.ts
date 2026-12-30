@@ -16,6 +16,7 @@ import { Store, root, token } from '../server/store.ts'
 import { SupabaseFiles } from '../server/storage.ts'
 import { stage } from '../server/files.ts'
 import { discoverLinks, projectUrl, publicAddress } from '../server/intake.ts'
+import { getSession } from '../web/chatSession.ts'
 import type { PlanReading, Workspace } from '../shared.ts'
 
 const supabase = process.env.PLANSTEAD_SUPABASE_TESTS === '1'
@@ -319,14 +320,23 @@ test('builder shortlists, after-hours answers and private lead handoff', async t
   assert.equal((await owner('/workspace')).leads[0].phone, '555-0124')
 
   // Direct contact shares the tab's visitor credential without attaching chat history.
-  const tab = session()
+  const tab = getSession(pair)
   await buyer(pair + '/contact', { ...lead, visitor: tab.visitor }, 201)
   await buyer(pair + '/ask', { id: flat5.id, session: tab, question: 'Can I visit?' })
   await buyer(pair + '/contact', { ...lead, session: tab }, 201)
+  const next = getSession(pair, true)
+  assert.notEqual(next.conversationId, tab.conversationId)
+  assert.equal(next.visitor, tab.visitor)
+  assert.deepEqual(await buyer(pair + '/history', next), [])
+  await buyer(pair + '/ask', { id: flat6.id, session: next, question: 'Can I visit this one?' })
+  await buyer(pair + '/contact', { ...lead, session: next, message: 'And this one?' }, 201)
   const workspace = await owner('/workspace') as Workspace
   assert.equal(workspace.leads.length, 2)
-  assert.equal(workspace.conversations.find(item => item.id === tab.conversationId)?.leadId,
-    workspace.leads.find(item => item.id !== leads[0].id)?.id)
+  const inquiry = workspace.leads.find(item => item.id !== leads[0].id)!
+  assert.equal(inquiry.message, 'May I visit?\nAnd this one?')
+  for (const chat of [tab, next]) {
+    assert.equal(workspace.conversations.find(item => item.id === chat.conversationId)?.leadId, inquiry.id)
+  }
 
   // Another browser can submit the same address without learning whether it was used.
   const otherBuyer = browser()

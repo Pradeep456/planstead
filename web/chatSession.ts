@@ -16,15 +16,16 @@ export function chatId() {
 // scoped to one tab, and usable even if third-party storage is blocked.
 export function getSession(path: string, reset = false): ChatSession {
   const key = 'planstead:chat:' + path
-  if (!reset) {
-    const active = sessions.get(key)
-    if (active) return active
+  let active = sessions.get(key)
+  if (!active) {
     try {
       const saved = JSON.parse(sessionStorage.getItem(key) || 'null')
-      if (saved?.visitor && saved?.conversationId) return saved
+      if (saved?.visitor && saved?.conversationId) active = saved
     } catch { /* Use memory in restricted frames. */ }
   }
-  const next = { visitor: chatId(), conversationId: chatId() }
+  if (active && !reset) return active
+  // New chat starts an empty transcript for the same visitor in this tab.
+  const next = { visitor: active?.visitor ?? chatId(), conversationId: chatId() }
   sessions.set(key, next)
   try { sessionStorage.setItem(key, JSON.stringify(next)) } catch { /* Memory only. */ }
   return next
