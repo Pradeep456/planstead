@@ -44,11 +44,11 @@ const errors: ErrorRequestHandler = (err, _req, res, next) => {
 export function createApp(store: Store) {
   const app = express()
   app.disable('x-powered-by')
-  app.use((req, res, next) => {
+  app.use(async (req, res, next) => {
     let parents = frameAncestors
     const frame = req.path.match(/^\/widget\/([\w-]{32})$/)
     if (frame) {
-      const widget = activeWidget(frame[1])
+      const widget = await activeWidget(frame[1])
       res.set('Cache-Control', 'private, no-store')
       if (!widget) return res.status(404).type('text').send('Website chat is unavailable.')
       parents += ' ' + widget.origin
@@ -58,6 +58,7 @@ export function createApp(store: Store) {
       'Referrer-Policy': 'no-referrer',
       'Content-Security-Policy': [
         "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
+        store.storage ? "connect-src 'self' " + store.storage.origin : "connect-src 'self'",
         "img-src 'self' data: blob:", "object-src 'none'", "base-uri 'none'", "form-action 'self'",
         parents
       ].join('; '),
@@ -67,13 +68,13 @@ export function createApp(store: Store) {
   })
   function activeWidget(key: string) {
     return store.get<{origin: string}>(
-      `SELECT w.origin FROM widgets w JOIN communities c ON c.id=w.community_id
+      `SELECT w.origin FROM planstead.widgets w JOIN planstead.communities c ON c.id=w.community_id
        WHERE w.token=? AND w.active=1 AND c.hosted=1`, key)
   }
   const launcher = readFileSync(join(root, 'server/widget.js'), 'utf8')
-  app.get('/widget.js', (req, res) => {
+  app.get('/widget.js', async (req, res) => {
     res.set('Cache-Control', 'private, no-store').type('js')
-    const widget = activeWidget(String(req.query.site || ''))
+    const widget = await activeWidget(String(req.query.site || ''))
     if (!widget) return res.send('')
     res.send('if (location.origin === ' + JSON.stringify(widget.origin) + ') {\n' + launcher + '\n}')
   })
@@ -92,8 +93,9 @@ export function createApp(store: Store) {
   buyerRoutes(api, store)
   api.use((_req, res) => res.status(404).json({ error: 'Unknown endpoint.' }))
   app.use(['/api/demo', '/api'], api)
-  app.use(express.static(join(root, 'dist'), { index: false }))
-  app.get('/{*path}', (_req, res) => res.sendFile(join(root, 'dist/index.html')))
+  const dist = join(root, 'dist')
+  app.use(express.static(dist, { index: false }))
+  app.get('/{*path}', (_req, res) => res.sendFile('index.html', { root: dist }))
   app.use(errors)
   return app
 }

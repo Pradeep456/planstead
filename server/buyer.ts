@@ -10,24 +10,29 @@ import { Problem, required, Store, token } from './store.ts'
 const privateMessage = 'This collection is unavailable. Please ask your sales team for a new link.'
 
 type Share = {
-  owner: string; communityId: string; name: string; company: string; demo: number
-  location: string; advisor: string; ids: string; faqs: string; website: number
+  owner: string; communityId: string; name: string; company: string; demo: number | boolean
+  location: string; advisor: string; ids: string; faqs: string; website: number | boolean
 }
 
-function resolveShare(store: Store, key: string) {
-  const row = required(store.get<Share>(
-    `SELECT c.account_id AS owner,c.name,c.id AS communityId,c.location,c.faqs,
+async function approvedPlans(store: Store, community: string, ids: string[]) {
+  const rows = await store.all<{ id: string; asset: string; info: string }>(
+    `SELECT p.id,p.asset,p.info FROM planstead.plans p JOIN planstead.placements l ON l.plan_id=p.id
+     WHERE l.community_id=? AND p.status='approved' AND p.id IN (${ids.map(() => '?').join(',')})`,
+    community, ...ids)
+  return ids.map(id => required(rows.find(row => row.id === id), privateMessage))
+}
+
+async function resolveShare(store: Store, key: string) {
+  const row = required(await store.get<Share>(
+    `SELECT c.account_id AS owner,c.name,c.id AS "communityId",c.location,c.faqs,
             a.company,a.email IS NULL AS demo,s.advisor,
             s.plan_ids AS ids,w.active IS NOT NULL AS website
-     FROM shortlists s JOIN communities c ON c.id=s.community_id JOIN accounts a ON a.id=c.account_id
-     LEFT JOIN widgets w ON w.token=s.token
+     FROM planstead.shortlists s JOIN planstead.communities c ON c.id=s.community_id JOIN planstead.accounts a ON a.id=c.account_id
+     LEFT JOIN planstead.widgets w ON w.token=s.token
      WHERE s.token=? AND c.hosted=1 AND (w.active IS NULL OR w.active=1)`, key), privateMessage)
   const marks = new Map<string, { asset: string; plan: Plan }>()
-  for (const id of JSON.parse(row.ids) as string[]) {
-    const placement = required(store.get<{asset: string; info: string}>(
-      `SELECT p.asset,p.info FROM plans p JOIN placements l ON l.plan_id=p.id
-       WHERE l.community_id=? AND p.id=? AND p.status='approved'`, row.communityId, id), privateMessage)
-    marks.set(id, { asset: placement.asset, plan: { ...JSON.parse(placement.info), id } })
+  for (const { id, asset, info } of await approvedPlans(store, row.communityId, JSON.parse(row.ids))) {
+    marks.set(id, { asset, plan: { ...JSON.parse(info), id } })
   }
   const faqs = JSON.parse(row.faqs) as FAQ[]
   const data: Collection = {
@@ -40,14 +45,10 @@ function resolveShare(store: Store, key: string) {
 
 const planIds = z.array(z.uuid()).min(1).max(12).transform(ids => [...new Set(ids)])
 
-function insertShare(store: Store, community: string, ids: string[], advisor: string) {
-  for (const id of ids) {
-    required(store.get(
-      `SELECT 1 FROM placements l JOIN plans p ON p.id=l.plan_id
-       WHERE l.community_id=? AND l.plan_id=? AND p.status='approved'`, community, id))
-  }
+async function insertShare(store: Store, community: string, ids: string[], advisor: string) {
+  await approvedPlans(store, community, ids)
   const key = token()
-  store.run('INSERT INTO shortlists VALUES(?,?,?,?,?)', key, community, advisor, JSON.stringify(ids), Date.now())
+  await store.run('INSERT INTO planstead.shortlists VALUES(?,?,?,?,?)', key, community, advisor, JSON.stringify(ids), Date.now())
   return key
 }
 
@@ -62,57 +63,62 @@ function websiteOrigin(value: string) {
 }
 
 export function buyerRoutes(router: Router, store: Store) {
-  router.post('/communities/:id/share', (req, res) => {
-    const owner = signedInBuilder(store, req).id
-    const community = store.community(owner, req.params.id)
+  router.post('/communities/:id/share', async (req, res) => {
+    const owner = (await signedInBuilder(store, req)).id
+    const community = await store.community(owner, req.params.id)
     if (!community.hosted) throw new Problem(403, 'Turn on hosting to share this collection.')
     const { ids, advisor } = z.object({
       ids: planIds,
       advisor: z.string().trim().min(1).max(90).optional()
     }).parse(req.body)
-    const key = insertShare(store, community.id, ids, advisor || community.advisor)
+    const key = await insertShare(store, community.id, ids, advisor || community.advisor)
     res.status(201).json({ token: key })
   })
 
-  router.put('/communities/:id/widget', (req, res) => {
-    const community = store.community(signedInBuilder(store, req).id, req.params.id)
-    if (!community.hosted) throw new Problem(403, 'Enable hosting to install website chat.')
+  router.put('/communities/:id/widget', async (req, res) => {
+    const owner = (await signedInBuilder(store, req)).id
     const { ids, origin } = z.object({
       ids: planIds, origin: z.string().trim().max(2048).transform(websiteOrigin)
     }).parse(req.body)
-    const key = store.transaction(() => {
-      const current = store.get<{key: string; ids: string; origin: string}>(
-        `SELECT w.token AS key,s.plan_ids AS ids,w.origin FROM widgets w JOIN shortlists s ON s.token=w.token
+    const key = await store.transaction(async () => {
+      await store.lock('community:' + req.params.id)
+      const community = await store.community(owner, req.params.id)
+      if (!community.hosted) throw new Problem(403, 'Enable hosting to install website chat.')
+      const current = await store.get<{key: string; ids: string; origin: string}>(
+        `SELECT w.token AS key,s.plan_ids AS ids,w.origin FROM planstead.widgets w JOIN planstead.shortlists s ON s.token=w.token
          WHERE w.community_id=? AND w.active=1`, community.id)
       if (current?.origin === origin && current.ids === JSON.stringify(ids)) return current.key
       // Retire previous installations while keeping the sales team's records.
-      store.run('UPDATE widgets SET active=0 WHERE community_id=?', community.id)
-      const key = insertShare(store, community.id, ids, community.advisor)
-      store.run('INSERT INTO widgets(token,community_id,origin) VALUES(?,?,?)', key, community.id, origin)
+      await store.run('UPDATE planstead.widgets SET active=0 WHERE community_id=?', community.id)
+      const key = await insertShare(store, community.id, ids, community.advisor)
+      await store.run('INSERT INTO planstead.widgets(token,community_id,origin) VALUES(?,?,?)', key, community.id, origin)
       return key
     })
-    res.json({ token: key, origin, ids, communityId: community.id })
+    res.json({ token: key, origin, ids, communityId: req.params.id })
   })
 
-  router.delete('/communities/:id/widget', (req, res) => {
-    const community = store.community(signedInBuilder(store, req).id, req.params.id)
-    store.run('UPDATE widgets SET active=0 WHERE community_id=?', community.id)
+  router.delete('/communities/:id/widget', async (req, res) => {
+    const community = await store.community((await signedInBuilder(store, req)).id, req.params.id)
+    await store.transaction(async () => {
+      await store.lock('community:' + community.id)
+      await store.run('UPDATE planstead.widgets SET active=0 WHERE community_id=?', community.id)
+    })
     res.json({ ok: true })
   })
 
-  router.get('/s/:key', (req, res) => {
-    res.json(resolveShare(store, req.params.key).data)
+  router.get('/s/:key', async (req, res) => {
+    res.json((await resolveShare(store, req.params.key)).data)
   })
 
   router.get('/s/:key/plans/:id/:file', async (req, res) => {
-    const { marks } = resolveShare(store, req.params.key)
+    const { marks } = await resolveShare(store, req.params.key)
     const asset = required(marks.get(req.params.id)).asset
     await sendAsset(store, req, res, asset, req.params.file, false)
   })
 
   chatRoutes(router, store, key => resolveShare(store, key))
 
-  router.post('/s/:key/contact', (req, res) => {
+  router.post('/s/:key/contact', async (req, res) => {
     const input = z.object({
       name: z.string().trim().min(1).max(90),
       email: z.string().trim().toLowerCase().max(254).pipe(z.email()),
@@ -123,27 +129,31 @@ export function buyerRoutes(router: Router, store: Store) {
       session: chatSession.optional()
     }).parse(req.body)
     const key = req.params.key
-    const share = resolveShare(store, key)
-    if (input.planId) required(share.marks.get(input.planId))
-    const session = input.session
-    if (session) required(verifySession(store, key, session))
-    // Retried submissions should leave one inquiry. Follow-ups must retain earlier questions.
-    store.transaction(() => {
-      store.run(
-        `INSERT INTO leads(id,token,name,email,phone,message,created_at) VALUES(?,?,?,?,?,?,?)
-         ON CONFLICT(token,email) DO UPDATE SET
-           message=substr(leads.message || char(10) || excluded.message,-12000),
-           phone=coalesce(nullif(excluded.phone,''),leads.phone),status='New',created_at=excluded.created_at
-         WHERE leads.message<>excluded.message AND substr(leads.message,-length(excluded.message)-1)<>char(10)||excluded.message`,
-        randomUUID(), key, input.name, input.email, input.phone, input.message, Date.now())
-      const lead = required(store.get<{id: string}>('SELECT id FROM leads WHERE token=? AND email=?', key, input.email))
+    // Serialize retries across server instances and preserve earlier follow-up questions.
+    await store.transaction(async () => {
+      await store.lock('lead:' + key + ':' + input.email)
+      const share = await resolveShare(store, key)
+      if (input.planId) required(share.marks.get(input.planId))
+      const session = input.session
+      if (session) required(await verifySession(store, key, session))
+      const lead = await store.get<{id: string; message: string}>(
+        'SELECT id,message FROM planstead.leads WHERE token=? AND email=?', key, input.email)
+      const leadId = lead?.id ?? randomUUID()
+      if (!lead) {
+        await store.run('INSERT INTO planstead.leads(id,token,name,email,phone,message,created_at) VALUES(?,?,?,?,?,?,?)',
+          leadId, key, input.name, input.email, input.phone, input.message, Date.now())
+      } else if (lead.message !== input.message && !lead.message.endsWith('\n' + input.message)) {
+        const message = [...(lead.message + '\n' + input.message)].slice(-12000).join('')
+        await store.run(`UPDATE planstead.leads SET message=?,phone=coalesce(nullif(?,''),phone),status='New',created_at=?
+                         WHERE id=?`, message, input.phone, Date.now(), leadId)
+      }
       if (input.planId) {
-        store.run('INSERT INTO lead_plans VALUES(?,?) ON CONFLICT DO NOTHING', lead.id, input.planId)
+        await store.run('INSERT INTO planstead.lead_plans VALUES(?,?) ON CONFLICT DO NOTHING', leadId, input.planId)
       }
       if (session) {
-        const linked = store.run(
-          'UPDATE conversations SET lead_id=? WHERE id=? AND (lead_id IS NULL OR lead_id=?)',
-          lead.id, session.conversationId, lead.id)
+        const linked = await store.run(
+          'UPDATE planstead.conversations SET lead_id=? WHERE id=? AND (lead_id IS NULL OR lead_id=?)',
+          leadId, session.conversationId, leadId)
         if (!linked.changes) throw new Problem(409, 'Start a new chat to submit different contact details.')
       }
     })

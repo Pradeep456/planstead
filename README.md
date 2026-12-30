@@ -37,16 +37,42 @@ Supply `GEMINI_API_KEY` to the server through your process environment before st
 
 ## Storage and configuration
 
-A new installation creates an empty SQLite database at `~/.local/share/planstead/planstead.sqlite`. Uploaded PDFs and imported drawings are stored in that database. Staged and generated tours are stored in the adjacent `models` directory. Keep the data directory private and persistent. Back up SQLite using its backup API or stop the server before copying the entire data directory.
+The hosted app uses a dedicated Supabase project. PostgreSQL stores builder accounts, password hashes, sessions, communities, plan metadata, reviews, buyer links, chat history and leads in the private `planstead` schema. The server uses the `planstead_app` role and checks ownership or the buyer's share on each request. Keep the schema out of the exposed Data API schemas. The existing Planstead sign-in and session cookies continue to work.
+
+Builders upload PDFs up to 40 MiB directly to the private `planstead-uploads` bucket using a temporary signed URL. The server validates the file, saves the accepted bytes under a separate immutable path in `planstead-files` and removes the staging object. New upload requests also clean up abandoned staging files. Drawings, generated images and compressed HTML tours use the same permanent bucket. The seven bundled sample tours ship with the application.
+
+Supply the following values through the server's environment. Configure the three Supabase variables together for the server and studio. Keep credentials out of client-side variables, including all `VITE_*` variables.
 
 | Variable | Purpose |
 | --- | --- |
 | `PORT` | HTTP port, default 4317 |
-| `PLANSTEAD_DATA` | Directory for this installation's database and model storage. Use the same setting for the server and studio commands. |
+| `PLANSTEAD_DATABASE_URL` | PostgreSQL URL for the restricted role. Use the project's transaction pooler on port 6543 with user `planstead_app.PROJECT_REF`, a URL-encoded password and database `postgres`. Omit query parameters. The driver verifies TLS with the bundled public Supabase CA. |
+| `PLANSTEAD_SUPABASE_URL` | Project URL in the form `https://PROJECT_REF.supabase.co`. |
+| `PLANSTEAD_SUPABASE_SECRET_KEY` | Server-only secret API key from the same Supabase project for private Storage operations. |
+| `PLANSTEAD_DATA` | Local SQLite and model directory when all three Supabase variables are unset. Defaults to `~/.local/share/planstead`. |
 | `PLANSTEAD_SECURE` | Set to `1` for secure cookies behind HTTPS. |
 | `PLANSTEAD_EMBED_ORIGIN` | Optional trusted HTTPS parent origin for an embedded preview. Enables secure, partitioned session cookies. Leave unset for standalone use. |
 | `GEMINI_API_KEY` | Server credential for vision and conversational answers. |
 | `PLANSTEAD_GEMINI_MODEL` | Optional model ID, default `gemini-3.5-flash-lite`. The model must support images, PDFs and structured JSON output. |
+
+### Initialize or migrate a Supabase project
+
+1. For a new project, set the three variables above using its administrator database URL for initialization. Run `npm run supabase:init` once to install the schema, role, row-level policies and two private buckets. Use a secure password prompt such as `\password planstead_app` in an administrator psql session to assign the runtime password. Store the application URL in a secret manager.
+2. For an existing local installation, stop writes and back up the whole data directory, including `planstead.sqlite` and `models/`. Keep this backup private. Use a destination with empty Planstead tables. Run the following commands with the same backup path.
+
+   ```sh
+   npm run supabase:import -- /path/to/backup
+   npm run supabase:verify -- /path/to/backup
+   ```
+
+   Import uploads and verifies the files, then inserts all rows in a single transaction. A retry reuses identical objects. A populated destination is compared with the snapshot, and differences stop the import. Verification compares all rows and SHA-256 hashes and should run before accepting new writes.
+3. Switch to the restricted database URL for runtime use. Start Planstead and confirm a saved buyer link and builder workspace. After cutover, use the hosted database and both private buckets as the source of truth for backups.
+
+Local tests use temporary SQLite databases by default. To exercise PostgreSQL and Storage, point the server variables at a dedicated test project and run `PLANSTEAD_SUPABASE_TESTS=1 npm test`. Add `PLANSTEAD_LIVE_TESTS=1` for the live Aspen Ridge flow. The tests create and remove temporary accounts and objects.
+
+### Vercel
+
+Choose the branch containing the application, the repository root, the Vite preset and Node 24.x. Set the three Supabase variables with the restricted database URL, `GEMINI_API_KEY` and `PLANSTEAD_SECURE=1` in the deployment environment. Use separate data for preview deployments. Vercel runs `npm run build` and serves `dist`. The Express function handles API and widget paths, including per-site framing permissions. Other deep links open the app. Vercel requires Supabase configuration and the function reuses a small connection pool per instance.
 
 ## Prepare a new layout
 

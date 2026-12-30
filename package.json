@@ -4,34 +4,40 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=24.12.0"
+    "node": "^24.12.0"
   },
   "scripts": {
     "check": "tsc --noEmit",
     "build": "npm run check && vite build",
     "start": "node server/main.ts",
     "test": "node --test tests/*.test.ts",
-    "studio": "node server/studio.ts"
+    "studio": "node server/studio.ts",
+    "supabase:init": "node server/migrate.ts init",
+    "supabase:import": "node server/migrate.ts import",
+    "supabase:verify": "node server/migrate.ts verify"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.2.5",
     "@fontsource/instrument-serif": "^5.2.5",
+    "@supabase/storage-js": "2.117.2",
     "cookie": "^1.1.1",
     "esbuild": "0.28.2",
     "express": "^5.2.1",
     "ipaddr.js": "^2.2.0",
     "lucide-react": "0.562.0",
     "parse5": "^8.0.0",
+    "pg": "8.23.1",
     "qrcode": "1.5.4",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
-    "sharp": "0.34.5",
+    "sharp": "0.35.6",
     "three": "0.180.0",
     "zod": "^4.3.6"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/node": "^24.10.0",
+    "@types/pg": "8.23.1",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",

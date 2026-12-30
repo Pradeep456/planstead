@@ -22,28 +22,49 @@ type PreviewFiles = { plan: Buffer; doll: Buffer; compressed: Buffer }
 
 // Register the model and its files as one operation. A simultaneous conversion
 // can return the existing plan without writing a second copy of the assets.
-export function savePreview(store: Store, files: PreviewFiles, register: (write: () => string) => string) {
+export async function savePreview(store: Store, files: PreviewFiles,
+  register: (write: () => Promise<string>) => Promise<string>) {
   const asset = randomUUID()
   const target = join(store.dir, 'models', asset)
-  function write() {
-    mkdirSync(target, { recursive: true, mode: 0o700 })
-    writeFileSync(join(target, 'plan.webp'), files.plan)
-    writeFileSync(join(target, 'doll.webp'), files.doll)
-    writeFileSync(join(target, 'tour.html.gz'), files.compressed)
+  const objects = [
+    { name: 'plan.webp', bytes: files.plan, type: 'image/webp' },
+    { name: 'doll.webp', bytes: files.doll, type: 'image/webp' },
+    { name: 'tour.html.gz', bytes: files.compressed, type: 'application/gzip' }
+  ]
+  const prefix = 'models/' + asset + '/'
+  let writing = false
+  async function write() {
+    writing = true
+    if (store.storage) {
+      const storage = store.storage
+      const results = await Promise.allSettled(objects.map(file =>
+        storage.put(prefix + file.name, file.bytes, file.type)))
+      for (const result of results) if (result.status === 'rejected') throw result.reason
+    } else {
+      mkdirSync(target, { recursive: true, mode: 0o700 })
+      for (const file of objects) writeFileSync(join(target, file.name), file.bytes)
+    }
     return asset
   }
-  try {
-    return store.transaction(() => register(write))
-  } catch (error) {
-    rmSync(target, { recursive: true, force: true })
-    throw error
-  }
+  return store.transaction(async () => {
+    try {
+      return await register(write)
+    } catch (error) {
+      // Only clean up a known failed registration. A dropped connection at
+      // COMMIT can leave a valid plan pointing at the uploaded files.
+      if (writing && store.storage) {
+        await store.storage.remove(objects.map(file => prefix + file.name))
+          .catch(() => console.error('Preview cleanup failed'))
+      } else if (writing) rmSync(target, { recursive: true, force: true })
+      throw error
+    }
+  })
 }
 
 // Only the local modeling operator can stage executable, self-contained tour files.
-export function stage(store: Store, sourceId: string, directory: string) {
-  const source = required(store.get<{ owner: string; community: string }>(
-    'SELECT account_id AS owner, community_id AS community FROM sources WHERE id=?', sourceId))
+export async function stage(store: Store, sourceId: string, directory: string) {
+  const source = required(await store.get<{ owner: string; community: string }>(
+    'SELECT account_id AS owner, community_id AS community FROM planstead.sources WHERE id=?', sourceId))
   const { replace, ...info } = delivery.parse(JSON.parse(readFileSync(join(directory, 'plan.json'), 'utf8')))
   const html = readFileSync(join(directory, 'tour.html'))
   if (!/<html\b/i.test(html.subarray(0, 4096).toString())) throw new Error('Expected a standalone HTML tour.')
@@ -52,12 +73,12 @@ export function stage(store: Store, sourceId: string, directory: string) {
   for (const bytes of [plan, doll]) {
     if (bytes.toString('ascii', 8, 12) !== 'WEBP') throw new Error('Expected WebP images.')
   }
-  return savePreview(store, { plan, doll, compressed: gzipSync(html) }, write => {
-    if (!replace) return store.insertPlan(source.owner, source.community, sourceId, write(), info)
-    const changed = store.run(
-      `UPDATE plans SET asset=?,info=?,status='preview',feedback=''
+  return savePreview(store, { plan, doll, compressed: gzipSync(html) }, async write => {
+    if (!replace) return store.insertPlan(source.owner, source.community, sourceId, await write(), info)
+    const changed = await store.run(
+      `UPDATE planstead.plans SET asset=?,info=?,status='preview',feedback=''
        WHERE id=? AND account_id=? AND source_id=? AND status='changes'`,
-      write(), JSON.stringify(info), replace, source.owner, sourceId)
+      await write(), JSON.stringify(info), replace, source.owner, sourceId)
     if (!changed.changes) throw new Error('The plan must belong to this submission and be awaiting changes.')
     return replace
   })
@@ -65,8 +86,12 @@ export function stage(store: Store, sourceId: string, directory: string) {
 
 export async function sendAsset(store: Store, req: Request, res: Response,
   asset: string, file: string, allowDownload: boolean) {
-  const folder = asset.startsWith('heights-') ? join(root, 'showroom', asset) : join(store.dir, 'models', asset)
+  const bundled = asset.startsWith('heights-')
+  const storage = bundled ? undefined : store.storage
+  const prefix = 'models/' + asset + '/'
+  const folder = bundled ? join(root, 'showroom', asset) : join(store.dir, 'models', asset)
   if (file === 'plan' || file === 'doll') {
+    if (storage) return res.type('webp').send(await storage.read(prefix + file + '.webp'))
     // Resolve only the allowlisted filename under the private model directory.
     // The default storage path itself contains a hidden directory (~/.local).
     return res.sendFile(file + '.webp', { root: folder })
@@ -74,7 +99,8 @@ export async function sendAsset(store: Store, req: Request, res: Response,
   if (file !== 'tour' && file !== 'download') throw new Problem(404, 'Unknown asset.')
   if (file === 'download' && !allowDownload) throw new Problem(403, 'Approve the tour to download it.')
   const path = join(folder, 'tour.html.gz')
-  if (!existsSync(path)) throw new Problem(404, 'Tour unavailable.')
+  if (!storage && !existsSync(path)) throw new Problem(404, 'Tour unavailable.')
+  const input = storage ? await storage.stream(prefix + 'tour.html.gz') : createReadStream(path)
   if (file === 'download') res.attachment('planstead-' + asset + '.html')
   res.type('html')
   res.set('Content-Security-Policy', [
@@ -85,8 +111,8 @@ export async function sendAsset(store: Store, req: Request, res: Response,
   res.vary('Accept-Encoding')
   if (file === 'tour' && req.acceptsEncodings('gzip')) {
     res.set('Content-Encoding', 'gzip')
-    await pipeline(createReadStream(path), res)
+    await pipeline(input, res)
   } else {
-    await pipeline(createReadStream(path), createGunzip(), res)
+    await pipeline(input, createGunzip(), res)
   }
 }

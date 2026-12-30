@@ -11,6 +11,17 @@ export class ApiError extends Error {
 
 export const rootFor = (demo: boolean) => demo ? '/demo' : ''
 
+export async function uploadPdf(community: string, file: File) {
+  const ticket = await api<{ uploadUrl: string | null; uploadId?: string }>(
+    community + '/uploads', { size: file.size })
+  if (!ticket.uploadUrl) return file
+  const response = await fetch(ticket.uploadUrl, {
+    method: 'PUT', credentials: 'omit', headers: { 'Content-Type': 'application/pdf' }, body: file
+  })
+  if (!response.ok) throw new Error('The PDF upload failed. Please try again.')
+  return { uploadId: ticket.uploadId }
+}
+
 export async function api<T>(path: string, body?: unknown, method = body ? 'POST' : 'GET'): Promise<T> {
   const pdf = body instanceof File
   const response = await fetch('/api' + path, {

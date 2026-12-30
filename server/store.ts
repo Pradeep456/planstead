@@ -1,9 +1,11 @@
 import { randomBytes, randomUUID, createHash } from 'node:crypto'
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { DatabaseSync } from 'node:sqlite'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mkdirSync, readFileSync } from 'node:fs'
+import { Database, postgresPool } from './database.ts'
+import { supabaseConfig, type StoredFile, type SupabaseFiles } from './storage.ts'
 import { sampleName } from '../shared.ts'
 import { profileFor } from './model/profiles.ts'
 import { configuredGemini, type Gemini } from './gemini.ts'
@@ -38,198 +40,212 @@ type StoredPlan = Pick<BuilderPlan, 'id' | 'status' | 'feedback' | 'sourceId'> &
   asset: string
 }
 
-export class Store {
-  db: DatabaseSync
-  dir: string
-  gemini: Gemini | null
-
-  constructor(directory = dataDir, gemini = configuredGemini()) {
-    this.gemini = gemini
-    this.dir = directory
-    mkdirSync(directory, { recursive: true, mode: 0o700 })
-    this.db = new DatabaseSync(join(directory, 'planstead.sqlite'))
-    this.db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;')
-    this.db.exec(readFileSync(join(root, 'server/schema.sql'), 'utf8'))
-    if (this.get<{ user_version: number }>('PRAGMA user_version')?.user_version === 0) {
-      this.transaction(() => this.renameSample())
-    }
-  }
-
-  private renameSample() {
+function localDatabase(directory: string) {
+  mkdirSync(directory, { recursive: true, mode: 0o700 })
+  const db = new DatabaseSync(join(directory, 'planstead.sqlite'))
+  db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;')
+  db.exec(readFileSync(join(root, 'server/schema.sql'), 'utf8'))
+  if (db.prepare('PRAGMA user_version').get()?.user_version !== 0) return db
+  const run = (sql: string, ...args: string[]) => db.prepare(sql).run(...args)
+  db.exec('BEGIN IMMEDIATE')
+  try {
     // Preserve custom names, existing sign-ins and the tokens printed on QR codes.
-    this.run("UPDATE accounts SET company=? WHERE email IS NULL AND company='Myscape'", demoCompany)
-    this.run(`UPDATE communities SET name=? WHERE name='Myscape Palma'
+    run("UPDATE accounts SET company=? WHERE email IS NULL AND company='Myscape'", demoCompany)
+    run(`UPDATE communities SET name=? WHERE name='Myscape Palma'
               AND account_id IN (SELECT id FROM accounts WHERE email IS NULL)`, sampleName)
-    this.run(`UPDATE communities SET advisor=? WHERE advisor='Palma sales team'
+    run(`UPDATE communities SET advisor=? WHERE advisor='Palma sales team'
               AND account_id IN (SELECT id FROM accounts WHERE email IS NULL)`, demoAdvisor)
-    this.run(`UPDATE shortlists SET advisor=? WHERE advisor='Palma sales team' AND community_id IN (
+    run(`UPDATE shortlists SET advisor=? WHERE advisor='Palma sales team' AND community_id IN (
                 SELECT c.id FROM communities c JOIN accounts a ON c.account_id=a.id WHERE a.email IS NULL
               )`, demoAdvisor)
     // An exact brochure match can also assign a bundled model to a builder account.
     for (const plan of samples) {
-      this.run('UPDATE plans SET asset=? WHERE asset=?', plan.asset, 'palma-' + plan.page)
+      run('UPDATE plans SET asset=? WHERE asset=?', plan.asset, 'palma-' + plan.page)
     }
-    this.db.exec('PRAGMA user_version=1')
+    db.exec('PRAGMA user_version=1; COMMIT')
+    return db
+  } catch (error) {
+    db.exec('ROLLBACK')
+    db.close()
+    throw error
+  }
+}
+
+type CommunityRow = Omit<Community, 'faqs' | 'hosted'> & { faqs: string; hosted: number }
+
+export class Store extends Database {
+  readonly dir: string
+  readonly storage?: SupabaseFiles
+  gemini: Gemini | null
+
+  constructor(directory?: string, gemini = configuredGemini()) {
+    const config = directory === undefined ? supabaseConfig() : undefined
+    super(config ? postgresPool(config.database) : localDatabase(directory ?? dataDir))
+    this.gemini = gemini
+    this.dir = directory ?? dataDir
+    this.storage = config?.storage
   }
 
-  get<T>(sql: string, ...values: SQLInputValue[]) {
-    return this.db.prepare(sql).get(...values) as T | undefined
+  async readFile(file: StoredFile) {
+    if (typeof file !== 'string') return Buffer.from(file)
+    if (!this.storage) throw new Error('Private storage is unavailable.')
+    return this.storage.read(file)
   }
 
-  all<T>(sql: string, ...values: SQLInputValue[]) {
-    return this.db.prepare(sql).all(...values) as T[]
-  }
-
-  run(sql: string, ...values: SQLInputValue[]) {
-    return this.db.prepare(sql).run(...values)
-  }
-
-  transaction<T>(work: () => T) {
-    this.db.exec('BEGIN IMMEDIATE')
-    try {
-      const result = work()
-      this.db.exec('COMMIT')
-      return result
-    } catch (error) {
-      this.db.exec('ROLLBACK')
-      throw error
-    }
-  }
-
-  community(owner: string, id: string): Community {
-    const row = required(this.get<Omit<Community, 'faqs' | 'hosted'> & {faqs: string; hosted: number}>(
+  private async communities(owner: string, id?: string): Promise<Community[]> {
+    const rows = await this.all<CommunityRow>(
       `SELECT c.id,c.name,c.location,c.advisor,c.hosted,c.faqs,COALESCE(u.answers,0) AS answered
-       FROM communities c LEFT JOIN usage u ON u.community_id=c.id AND u.month=?
-       WHERE c.account_id=? AND c.id=?`, month(), owner, id))
-    return { ...row, hosted: Boolean(row.hosted), faqs: JSON.parse(row.faqs) }
+       FROM planstead.communities c LEFT JOIN planstead.usage u ON u.community_id=c.id AND u.month=?
+       WHERE c.account_id=? AND c.id=coalesce(?,c.id) ORDER BY c.rowid`, month(), owner, id ?? null)
+    return rows.map(row => ({ ...row, hosted: Boolean(row.hosted), faqs: JSON.parse(row.faqs) }))
   }
 
-  plan(owner: string, id: string): StoredPlan {
-    return required(this.get<StoredPlan>(
-      `SELECT id,info,asset,status,feedback,source_id AS sourceId FROM plans
+  async community(owner: string, id: string) {
+    return required((await this.communities(owner, id))[0])
+  }
+
+  async plan(owner: string, id: string): Promise<StoredPlan> {
+    return required(await this.get<StoredPlan>(
+      `SELECT id,info,asset,status,feedback,source_id AS "sourceId" FROM planstead.plans
        WHERE account_id=? AND id=?`, owner, id))
   }
 
   // Notes on a multi-plan brochure must be assigned to one layout. Drawing
   // notes follow the exact pair of sheets linked by the converter.
-  drawingNotes(community: string, plan: string) {
-    const review = this.get<{ notes: string; kind: string }>(
-      `SELECT r.notes,s.kind FROM plans p JOIN sources s ON s.id=p.source_id
-       LEFT JOIN floor_designs d ON d.plan_id=p.id AND d.source_id=s.id
-       JOIN plan_reviews r ON r.target=coalesce(d.id,s.id) AND r.source_id=s.id
+  async drawingNotes(community: string, plan: string) {
+    const review = await this.get<{ notes: string; kind: string }>(
+      `SELECT r.notes,s.kind FROM planstead.plans p JOIN planstead.sources s ON s.id=p.source_id
+       LEFT JOIN planstead.floor_designs d ON d.plan_id=p.id AND d.source_id=s.id
+       JOIN planstead.plan_reviews r ON r.target=coalesce(d.id,s.id) AND r.source_id=s.id
        WHERE p.id=? AND s.community_id=?`, plan, community)
     if (review) return JSON.parse(review.notes)[review.kind === 'pdf' ? plan : 'submission'] as string | undefined
   }
 
-  insertPlan(owner: string, community: string, source: string | null, asset: string, info: PlanInfo) {
+  async insertPlan(owner: string, community: string, source: string | null, asset: string, info: PlanInfo) {
     const id = randomUUID()
-    this.run('INSERT INTO plans(id,account_id,source_id,asset,info,status) VALUES(?,?,?,?,?,?)',
+    await this.run('INSERT INTO planstead.plans(id,account_id,source_id,asset,info,status) VALUES(?,?,?,?,?,?)',
       id, owner, source, asset, JSON.stringify(info), source ? 'preview' : 'approved')
-    this.run('INSERT INTO placements VALUES(?,?,?)', owner, community, id)
+    await this.run('INSERT INTO planstead.placements VALUES(?,?,?)', owner, community, id)
     return id
   }
 
-  addSamples(owner: string, community: string, source: string | null) {
+  async addSamples(owner: string, community: string, source: string | null) {
     for (const { asset, ...info } of samples) {
-      this.insertPlan(owner, community, source, asset, info)
+      await this.insertPlan(owner, community, source, asset, info)
     }
   }
 
-  createDemo() {
+  async createDemo() {
     const id = randomUUID()
     const community = randomUUID()
-    this.run('INSERT INTO accounts(id,company,created_at) VALUES(?,?,?)', id, demoCompany, Date.now())
-    this.run(`INSERT INTO communities(id,account_id,name,location,advisor,hosted)
+    await this.run('INSERT INTO planstead.accounts(id,company,created_at) VALUES(?,?,?)', id, demoCompany, Date.now())
+    await this.run(`INSERT INTO planstead.communities(id,account_id,name,location,advisor,hosted)
               VALUES(?,?,?,?,?,1)`, community, id, sampleName, 'Hyderabad, India', demoAdvisor)
-    this.addSamples(id, community, null)
+    await this.addSamples(id, community, null)
     return { id, company: demoCompany, demo: true, email: null }
   }
 
-  showroom(account: Account, communityId?: string): SalesCollection {
-    const id = communityId || required(this.get<{ id: string }>(
-      'SELECT id FROM communities WHERE account_id=? ORDER BY rowid LIMIT 1', account.id)).id
-    const { name, location, advisor, hosted } = this.community(account.id, id)
-    const plans = this.all<{ id: string; info: string }>(
-      `SELECT p.id,p.info FROM plans p JOIN placements l ON l.plan_id=p.id
+  async showroom(account: Account, communityId?: string): Promise<SalesCollection> {
+    const id = communityId || required(await this.get<{ id: string }>(
+      'SELECT id FROM planstead.communities WHERE account_id=? ORDER BY rowid LIMIT 1', account.id)).id
+    const { name, location, advisor, hosted } = await this.community(account.id, id)
+    const plans = (await this.all<{ id: string; info: string }>(
+      `SELECT p.id,p.info FROM planstead.plans p JOIN planstead.placements l ON l.plan_id=p.id
        WHERE l.community_id=? AND p.account_id=? AND p.status='approved' ORDER BY p.rowid`,
-      id, account.id).map(plan => ({ id: plan.id, ...JSON.parse(plan.info) }))
+      id, account.id)).map(plan => ({ id: plan.id, ...JSON.parse(plan.info) }))
     return { id, name, location, advisor, hosted, company: account.company, demo: account.demo, plans }
   }
 
   // Give each sample showroom a single, fixed buyer chat. Never publish a
   // visitor's own imports from a previously writable sample workspace.
   sampleChat(showroom: SalesCollection) {
-    return this.transaction(() => {
-      const seeded = this.all<{ id: string }>(
-        `SELECT p.id FROM placements l JOIN plans p ON p.id=l.plan_id
+    return this.transaction(async () => {
+      await this.lock('sample:' + showroom.id)
+      const seeded = await this.all<{ id: string }>(
+        `SELECT p.id FROM planstead.placements l JOIN planstead.plans p ON p.id=l.plan_id
          WHERE l.community_id=? AND p.source_id IS NULL AND p.status='approved' ORDER BY p.rowid`,
         showroom.id)
       if (seeded.length !== showroom.plans.length) return
       const ids = JSON.stringify(seeded.map(plan => plan.id))
-      const existing = this.get<{ token: string }>(
-        `SELECT token FROM shortlists WHERE community_id=? AND plan_ids=? AND advisor=?
-         AND token NOT IN (SELECT token FROM widgets) LIMIT 1`, showroom.id, ids, showroom.advisor)
+      const existing = await this.get<{ token: string }>(
+        `SELECT token FROM planstead.shortlists WHERE community_id=? AND plan_ids=? AND advisor=?
+         AND token NOT IN (SELECT token FROM planstead.widgets) LIMIT 1`, showroom.id, ids, showroom.advisor)
       if (existing) return existing.token
       const key = token()
-      this.run('INSERT INTO shortlists VALUES(?,?,?,?,?)', key, showroom.id, showroom.advisor, ids, Date.now())
+      await this.run('INSERT INTO planstead.shortlists VALUES(?,?,?,?,?)', key, showroom.id, showroom.advisor, ids, Date.now())
       return key
     })
   }
 
-  workspace(account: Account): Workspace {
+  workspace(account: Account) {
+    return this.transaction(() => this.loadWorkspace(account))
+  }
+
+  private async loadWorkspace(account: Account): Promise<Workspace> {
     const owner = account.id
-    const communities = this.all<{id: string}>(
-      'SELECT id FROM communities WHERE account_id=? ORDER BY rowid', owner)
-      .map(row => this.community(owner, row.id))
-    const placements = this.all<{plan: string; community: string}>(
-      'SELECT plan_id AS plan, community_id AS community FROM placements WHERE account_id=?', owner)
-    const plans: BuilderPlan[] = this.all<Omit<StoredPlan, 'asset'>>(
-      `SELECT id,info,status,feedback,source_id AS sourceId FROM plans WHERE account_id=? ORDER BY rowid`,
-      owner).map(({info, ...row}) => ({
-        ...JSON.parse(info), ...row,
-        communityIds: placements.filter(entry => entry.plan === row.id).map(entry => entry.community)
-      }))
-    const designs = this.all<{id: string; sourceId: string; listing: string; key: string | null; planId: string | null}>(
-      `SELECT id,source_id AS sourceId,listing,drawing_key AS key,plan_id AS planId
-       FROM floor_designs WHERE account_id=? ORDER BY rowid`, owner)
-    const sources = this.all<Omit<Source,'links' | 'designs'> & { links: string }>(
-      `SELECT id,community_id AS communityId,kind,title,links,created_at AS createdAt FROM sources
+    const communities = await this.communities(owner)
+    const placements = await this.all<{plan: string; community: string}>(
+      'SELECT plan_id AS plan, community_id AS community FROM planstead.placements WHERE account_id=?', owner)
+    type PlanRow = Omit<StoredPlan, 'asset'> & { kind: string | null; notes: string | null }
+    const planRows = await this.all<PlanRow>(
+      `SELECT p.id,p.info,p.status,p.feedback,p.source_id AS "sourceId",s.kind,r.notes
+       FROM planstead.plans p LEFT JOIN planstead.sources s ON p.source_id=s.id
+       LEFT JOIN planstead.floor_designs d ON d.plan_id=p.id AND d.source_id=s.id
+       LEFT JOIN planstead.plan_reviews r ON r.target=coalesce(d.id,s.id) AND r.source_id=s.id
+       WHERE p.account_id=? ORDER BY p.rowid`, owner)
+    const plans: BuilderPlan[] = planRows.map(({info, kind, notes, ...row}) => ({
+      ...JSON.parse(info), ...row,
+      drawingNotes: notes ? JSON.parse(notes)[kind === 'pdf' ? row.id : 'submission'] : undefined,
+      communityIds: placements.filter(entry => entry.plan === row.id).map(entry => entry.community)
+    }))
+    const designs = await this.all<{id: string; sourceId: string; listing: string; key: string | null; planId: string | null}>(
+      `SELECT id,source_id AS "sourceId",listing,drawing_key AS key,plan_id AS "planId"
+       FROM planstead.floor_designs WHERE account_id=? ORDER BY rowid`, owner)
+    const sourceRows = await this.all<Omit<Source, 'links' | 'designs'> & { links: string }>(
+      `SELECT id,community_id AS "communityId",kind,title,links,created_at AS "createdAt" FROM planstead.sources
        WHERE account_id=? ORDER BY rowid DESC`, owner)
-      .map(row => ({
-        ...row, links: JSON.parse(row.links),
-        designs: designs.filter(d => d.sourceId === row.id).map(d => ({
-          ...JSON.parse(d.listing), id: d.id, planId: d.planId,
-          hasDrawings: Boolean(d.key), convertible: Boolean(profileFor(d.key))
-        }))
+    const sources = sourceRows.map(row => ({
+      ...row, links: JSON.parse(row.links),
+      designs: designs.filter(d => d.sourceId === row.id).map(d => ({
+        ...JSON.parse(d.listing), id: d.id, planId: d.planId,
+        hasDrawings: Boolean(d.key), convertible: Boolean(profileFor(d.key))
       }))
-    const leads = this.all<Omit<Lead, 'plans'> & { ids: string }>(
-      `SELECT l.id,l.name,l.email,l.phone,l.message,l.status,l.created_at AS createdAt,
-              s.advisor,s.community_id AS communityId,
-              coalesce((SELECT json_group_array(plan_id) FROM lead_plans
-                        WHERE lead_id=l.id HAVING count(*)>0),s.plan_ids) AS ids
-       FROM leads l JOIN shortlists s ON s.token=l.token JOIN communities c ON c.id=s.community_id
-       WHERE c.account_id=? ORDER BY l.created_at DESC`, owner).map(({ ids, ...lead }) => ({
-        ...lead, plans: (JSON.parse(ids) as string[]).map(id => plans.find(p => p.id === id)?.name || 'Plan')
-      }))
-    const reviews = this.all<{id: string; active: number}>(
-      `SELECT r.target AS id, r.notes<>'{}' AS active FROM plan_reviews r
-       JOIN sources s ON s.id=r.source_id WHERE s.account_id=?`, owner)
-      .map(row => ({ id: row.id, approved: Boolean(row.active) }))
-    for (const plan of plans) {
-      const source = sources.find(s => s.id === plan.sourceId)
-      if (source) plan.drawingNotes = this.drawingNotes(source.communityId, plan.id)
-    }
-    const conversations = this.all<Conversation>(
-      `SELECT v.id,s.community_id AS communityId,s.advisor,v.channel,v.lead_id AS leadId,
-              t.question AS lastQuestion,t.plan_name AS plan,t.created_at AS lastAt,
-              count(*) AS count,sum(t.source IS NULL) AS unanswered
-       FROM conversations v JOIN shortlists s ON s.token=v.token
-       JOIN communities c ON c.id=s.community_id JOIN turns t ON t.conversation_id=v.id
-       WHERE c.account_id=? GROUP BY v.id ORDER BY max(t.rowid) DESC`, owner)
-    const widgets = this.all<Omit<Widget,'ids'> & { ids: string }>(
-      `SELECT w.token,w.community_id AS communityId,w.origin,s.plan_ids AS ids
-       FROM widgets w JOIN shortlists s ON s.token=w.token JOIN communities c ON c.id=w.community_id
-       WHERE c.account_id=? AND w.active=1`, owner).map(row => ({ ...row, ids: JSON.parse(row.ids) }))
+    }))
+    const leadPlans = await this.all<{lead: string; plan: string}>(
+      `SELECT lp.lead_id AS lead,lp.plan_id AS plan FROM planstead.lead_plans lp
+       JOIN planstead.plans p ON p.id=lp.plan_id WHERE p.account_id=?`, owner)
+    const leadRows = await this.all<Omit<Lead, 'plans'> & { ids: string }>(
+      `SELECT l.id,l.name,l.email,l.phone,l.message,l.status,l.created_at AS "createdAt",
+              s.advisor,s.community_id AS "communityId",s.plan_ids AS ids
+       FROM planstead.leads l JOIN planstead.shortlists s ON s.token=l.token JOIN planstead.communities c ON c.id=s.community_id
+       WHERE c.account_id=? ORDER BY l.created_at DESC`, owner)
+    const leads = leadRows.map(({ ids, ...lead }) => {
+      const selected = leadPlans.filter(entry => entry.lead === lead.id).map(entry => entry.plan)
+      const requested: string[] = selected.length ? selected : JSON.parse(ids)
+      return { ...lead, plans: requested.map(id => plans.find(p => p.id === id)?.name || 'Plan') }
+    })
+    const reviewRows = await this.all<{id: string; active: number | boolean}>(
+      `SELECT r.target AS id, r.notes<>'{}' AS active FROM planstead.plan_reviews r
+       JOIN planstead.sources s ON s.id=r.source_id WHERE s.account_id=?`, owner)
+    const reviews = reviewRows.map(row => ({ id: row.id, approved: Boolean(row.active) }))
+    const conversations = await this.all<Conversation>(
+      `WITH history AS (
+         SELECT v.id,s.community_id AS "communityId",s.advisor,v.channel,v.lead_id AS "leadId",
+                t.question AS "lastQuestion",t.plan_name AS plan,t.created_at AS "lastAt",t.rowid AS position,
+                count(*) OVER (PARTITION BY v.id) AS count,
+                count(*) FILTER (WHERE t.source IS NULL) OVER (PARTITION BY v.id) AS unanswered,
+                max(t.rowid) OVER (PARTITION BY v.id) AS latest
+         FROM planstead.conversations v JOIN planstead.shortlists s ON s.token=v.token
+         JOIN planstead.communities c ON c.id=s.community_id JOIN planstead.turns t ON t.conversation_id=v.id
+         WHERE c.account_id=?
+       )
+       SELECT id,"communityId",advisor,channel,"leadId","lastQuestion",plan,"lastAt",count,unanswered
+       FROM history WHERE position=latest ORDER BY latest DESC`, owner)
+    const widgetRows = await this.all<Omit<Widget,'ids'> & { ids: string }>(
+      `SELECT w.token,w.community_id AS "communityId",w.origin,s.plan_ids AS ids
+       FROM planstead.widgets w JOIN planstead.shortlists s ON s.token=w.token JOIN planstead.communities c ON c.id=w.community_id
+       WHERE c.account_id=? AND w.active=1`, owner)
+    const widgets = widgetRows.map(row => ({ ...row, ids: JSON.parse(row.ids) }))
     return { account, communities, plans, sources, leads, reviews, model: this.gemini?.model ?? null, conversations, widgets }
   }
 }
