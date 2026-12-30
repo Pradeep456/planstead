@@ -30,7 +30,7 @@ export function CommunityForm({ current, path, saved }: {
     <label>Sales contact<input name="advisor" defaultValue={current?.advisor} required maxLength={90} placeholder="Your name or sales team"/></label>
     <div className="option-box">
       <label className="check"><input type="checkbox" checked={hosted} onChange={e => setHosted(e.target.checked)}/>
-        Personalized hosting · ${monthlyPrice}/month</label>
+        Personalized hosting · ${monthlyPrice}/month per community</label>
       <p>Includes buyer links, QR codes, website chat, an inbox and {monthlyQuestions} automatic answers each month.
         This preview simulates billing. Turning hosting off pauses shared links and chat.</p>
       {current && <small>{current.answered} of {monthlyQuestions} answers used this month</small>}

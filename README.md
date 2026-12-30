@@ -21,7 +21,9 @@ Set `PLANSTEAD_LIVE_TESTS=1` when running `npm test` to exercise Aspen Ridge aga
 - Open `/demo/workspace` in the original showroom browser and choose **Buyer inbox** to see the request. Sample accounts are temporary and have separate sessions.
 - Open `/signup` to create a builder account. Add a community, set the sales contact and choose whether to enable hosting. Upload the original sample brochure to preview all seven previously modeled layouts. Review and approve each one to enable the offline HTML download and showroom. The downloaded tour works directly in a WebGL browser. QR sharing, inquiries and Q&A use the server.
 - To try the URL workflow, create **Aspen Ridge** in Lyon Township, MI. Choose **Add plan → Project URL**, paste [the community URL](https://www.pulte.com/homes/michigan/detroit/lyon-township/aspen-ridge-211406) and choose **Find floor plans**. Check both drawings on each card. Select **Convert to 3D** on Newberry, switch floors, then choose **Review → Approve → Download**. The HTML runs offline with WebGL 2.
-- Use **Hosting & FAQs** to manage answers and hosting. Turning off hosting suspends buyer links and website chat. Pricing is illustrative and billing is simulated.
+- Use **Hosting & FAQs** to manage answers and hosting. Turning off hosting suspends buyer links and website chat.
+
+Pilot pricing is $199 for the first layout and $149 for each additional layout in the same order. Each layout includes all floors and one revision. Optional hosting costs $20 per community per month. The pilot simulates billing.
 
 ## Review drawings and try buyer chat
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight, ArrowUpRight, Box, Check, ChevronLeft, ChevronRight, FileUp, Menu, QrCode, X } from 'lucide-react'
-import { basePrice, volumePrice, monthlyPrice, monthlyQuestions, sampleName } from '../shared.ts'
+import { firstPlanPrice, additionalPlanPrice, monthlyPrice, monthlyQuestions, sampleName } from '../shared.ts'
 import { api, useAction } from './api'
 import { Alert, Brand, formatArea } from './ui'
 import samples from '../showroom/heights.json'
@@ -131,14 +131,14 @@ function Pricing({ signedIn }: { signedIn: boolean }) {
     <div>
       <div className="eyebrow">Pilot pricing</div>
       <h2>Buy once per plan.<br/><em>Host by community.</em></h2>
-      <p>Start with a private preview of your first home.</p>
+      <p>Start with a private preview. Each plan includes every floor of the home.</p>
       <a className="btn" href={signedIn ? '/workspace' : '/signup'}>{signedIn ? 'Open dashboard' : 'Get started'} <ArrowRight/></a>
     </div>
     <div className="price">
       <h3>3D walkthrough</h3>
-      <p><strong>{'$' + basePrice}</strong> per floor plan</p>
+      <p><strong>{'$' + firstPlanPrice}</strong> for the first plan</p>
       <ul>
-        <li><Check/>{'$' + volumePrice} each for five or more plans</li>
+        <li><Check/>{'$' + additionalPlanPrice} for each additional plan in the same order</li>
         <li><Check/>Empty and furnished views</li>
         <li><Check/>One revision per plan</li>
         <li><Check/>Offline copy for every showroom</li>
