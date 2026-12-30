@@ -18,6 +18,7 @@ export type PlanInfo = {
   baths: number
   facing?: string
   rooms: Detail[]
+  modelNote?: string
   page?: number
   areas?: { carpet: number; balcony: number; common: number; external: number; saleable: number }
 }
@@ -51,12 +52,27 @@ export type BuilderPlan = Plan & {
   status: 'preview' | 'changes' | 'approved'
   feedback: string
 }
+export type Listing = {
+  name: string
+  url: string
+  area: string
+  beds: string
+  baths: string
+  garage: string
+}
+export type Design = Listing & {
+  id: string
+  planId: string | null
+  hasDrawings: boolean
+  convertible: boolean
+}
 export type Source = {
   id: string
   communityId: string
   title: string
   kind: 'pdf' | 'url'
   links: string[]
+  designs: Design[]
   createdAt: number
 }
 

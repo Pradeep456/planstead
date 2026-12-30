@@ -4,8 +4,10 @@ import { z } from 'zod'
 import { leadStatuses, maxPdfBytes } from '../shared.ts'
 import { signedIn } from './auth.ts'
 import { sendAsset } from './files.ts'
-import { checkPdf, importProject } from './intake.ts'
-import { digest, sampleBrochureDigest, Problem, Store } from './store.ts'
+import { checkPdf, importProject, type ImportedDesign } from './intake.ts'
+import { convert } from './model/convert.ts'
+import { profileFor } from './model/profiles.ts'
+import { digest, required, sampleBrochureDigest, Problem, Store } from './store.ts'
 
 const name = z.string().trim().min(1).max(90)
 const settings = z.object({
@@ -19,21 +21,40 @@ const settings = z.object({
   })).max(40)
 })
 
-function saveSource(store: Store, owner: string, community: string,
-  source: { file: Buffer | null; links: string[]; title: string }) {
+export function saveSource(store: Store, owner: string, community: string,
+  source: { file: Buffer | null; links: string[]; title: string; designs?: ImportedDesign[] }) {
   const fingerprint = digest(source.file || source.title)
+  const designs = source.designs || []
   return store.transaction(() => {
-    const id = randomUUID()
+    let id: string = randomUUID()
     const created = store.run(
       `INSERT INTO sources(id,account_id,community_id,kind,title,digest,document,links,created_at)
        VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(community_id,digest) DO NOTHING`,
       id, owner, community, source.file ? 'pdf' : 'url', source.title,
       fingerprint, source.file, JSON.stringify(source.links), Date.now())
-    if (!created.changes) throw new Problem(409, 'This source is already in this community.')
+    if (!created.changes) {
+      if (!designs.length) throw new Problem(409, 'This source is already in this community.')
+      id = required(store.get<{id: string}>(
+        'SELECT id FROM sources WHERE account_id=? AND community_id=? AND digest=?',
+        owner, community, fingerprint)).id
+    }
+    // A retry can restore missing drawings without invalidating any previews or QR links.
+    let convertible = 0
+    for (const { listing, sheets } of designs) {
+      const key = sheets.length === 2 ? digest(Buffer.concat(sheets)) : null
+      if (profileFor(key)) convertible++
+      store.run(
+        `INSERT INTO floor_designs(id,account_id,source_id,url,listing,first_floor,second_floor,drawing_key)
+         VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source_id,url) DO UPDATE SET
+           listing=excluded.listing,first_floor=excluded.first_floor,second_floor=excluded.second_floor,
+           drawing_key=excluded.drawing_key
+         WHERE floor_designs.plan_id IS NULL AND excluded.drawing_key IS NOT NULL`,
+        randomUUID(), owner, id, listing.url, JSON.stringify(listing), sheets[0] ?? null, sheets[1] ?? null, key)
+    }
     // Only the exact reviewed brochure can use the existing geometry.
     const matched = fingerprint === sampleBrochureDigest
     if (matched) store.addSamples(owner, community, id)
-    return { id, matched, links: source.links.length }
+    return { id, matched, links: source.links.length, designs: designs.length, convertible }
   })
 }
 
@@ -80,6 +101,21 @@ export function builderRoutes(router: Router, store: Store) {
       "SELECT document FROM sources WHERE id=? AND account_id=? AND kind='pdf'", req.params.id, owner)
     if (!row) throw new Problem(404, 'File unavailable.')
     res.attachment('floor-plans.pdf').type('application/pdf').send(Buffer.from(row.document))
+  })
+
+  router.get('/designs/:id/floors/:level', (req, res) => {
+    const owner = signedIn(store, req).id
+    const level = z.enum(['1', '2']).parse(req.params.level)
+    const row = required(store.get<{ image: Uint8Array | null }>(
+      `SELECT CASE ? WHEN '1' THEN first_floor ELSE second_floor END AS image
+       FROM floor_designs WHERE account_id=? AND id=?`, level, owner, req.params.id))
+    if (!row.image) throw new Problem(404, 'Drawing unavailable.')
+    res.type('jpeg').send(Buffer.from(row.image))
+  })
+
+  router.post('/designs/:id/convert', async (req, res) => {
+    const owner = signedIn(store, req).id
+    res.json({ id: await convert(store, owner, req.params.id) })
   })
 
   router.post('/plans/:id/review', (req, res) => {

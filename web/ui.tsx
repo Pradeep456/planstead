@@ -92,9 +92,12 @@ export function Tour({ plans, current, base, close, action }: {
 }
 
 export function ModelNotes({ plans }: { plans: Plan[] }) {
-  if (!plans.some(p => p.page)) return null
+  const fromBrochure = plans.some(p => p.page)
+  if (!fromBrochure && !plans.some(p => p.modelNote)) return null
   return <details className="model-note">
     <summary>About these illustrations and dimensions</summary>
+    {plans.filter(p => p.modelNote).map(p => <p key={p.id}><strong>{p.name}.</strong> {p.modelNote}</p>)}
+    {fromBrochure && <>
     <p>{sampleName} is a fictional name for this sample community.
       Room sizes and area schedules come from pages 22–28 of the source brochure.
       All seven balcony schedules exceed their printed rectangles. For Tower A, Flats 2 & 3,
@@ -107,5 +110,6 @@ export function ModelNotes({ plans }: { plans: Plan[] }) {
     <p>Minor overlaps remain at trim, railing and service joints. In the model checks, the closest
       eye-level surface was 6.05 inches from the camera after accounting for curtains and handles.
       On software renderers the tour simplifies details during movement.</p>
+    </>}
   </details>
 }

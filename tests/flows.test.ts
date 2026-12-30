@@ -1,19 +1,25 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { AddressInfo } from 'node:net'
+import { parse } from 'parse5'
 import { createApp } from '../server/app.ts'
+import { saveSource } from '../server/builder.ts'
+import { drawingUrls, listings } from '../server/catalog.ts'
+import { walkTest } from '../server/model/walk.ts'
+import type { Home } from '../server/model/types.ts'
 import { Store, root } from '../server/store.ts'
 import { stage } from '../server/files.ts'
 import { discoverLinks, projectUrl, publicAddress } from '../server/intake.ts'
 import type { Workspace } from '../shared.ts'
 
 async function fixture(t: TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), 'planstead-test-'))
+  // Mirror the hidden parent of the default ~/.local/share/planstead directory.
+  const dir = mkdtempSync(join(tmpdir(), '.planstead-test-'))
   const store = new Store(dir)
   const server = createApp(store).listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -33,6 +39,10 @@ async function fixture(t: TestContext) {
       })
       const value = result.headers.get('set-cookie')
       if (value) cookie = value.split(';')[0]
+      if (result.headers.get('content-type')?.startsWith('image/')) {
+        assert.equal(result.status, status, path)
+        return Buffer.from(await result.arrayBuffer())
+      }
       const text = await result.text()
       assert.equal(result.status, status, path + ' ' + text.slice(0, 120))
       return result.headers.get('content-type')?.includes('application/json') ? JSON.parse(text) : text
@@ -72,6 +82,9 @@ test('builder sign-in, private intake, revision round, reuse and revocable shari
   }
   const plan = stage(store, source.id, dir)
   const route = '/plans/' + plan
+  const expectedImage = readFileSync(join(dir, 'plan.webp'))
+  assert.deepEqual(await owner(route + '/plan'), expectedImage)
+  assert.deepEqual(await owner(route + '/doll'), expectedImage)
   const share = '/communities/' + id + '/share'
   const showroom = '/workspace?view=showroom&community=' + id
   assert.deepEqual((await owner(showroom)).plans, [])
@@ -202,3 +215,132 @@ test('single-page brochure discovery keeps PDF queries and blocks nonpublic dest
     new URL('https://example.test/oak/'))
   assert.deepEqual(links, ['https://example.test/oak/homes.PDF?v=5'])
 })
+
+const aspen = 'https://www.pulte.com/homes/michigan/detroit/lyon-township/aspen-ridge-211406'
+const newberry = {
+  name: 'Newberry', url: aspen + '/newberry-699250', area: '2,391+', beds: '3-4', baths: '2.5', garage: '2-3'
+}
+
+test('Pulte import keeps distinct community designs and only the base drawing pair', () => {
+  function card(href: string) {
+    const specs = [['Sq. Ft.', '2,391+'], ['Beds', '3-4'], ['Baths', '2.5'], ['Car Garage', '2-3']]
+    return `<div class="PlanGridCard__content">
+      <h2 class="PlanGridCard__plan-name"><a href="${href}">Newberry</a></h2>
+      ${specs.map(([key, value], index) => `<div class="PlanGridCard__specs">
+        <span class="${index ? 'PlanGridCard' : 'GridCard'}__spec-name">${key}</span>
+        <span class="PlanGridCard__spec-value">${value}</span></div>`).join('')}
+      </div>`
+  }
+  const page = parse(card(newberry.url) + card(newberry.url + '/?lot=1') +
+    card(aspen + '/nested/home-9') + card('https://example.test/design-1'))
+  assert.deepEqual(listings(page, new URL(aspen)), [newberry])
+  assert.deepEqual(listings(page, new URL(aspen.replace('www.pulte.com', 'example.test'))), [])
+
+  const cdn = 'https://pultegroup.cdn.picturepark.com/v/'
+  const group = (index: number, first: string) => `<div class="bed-bath-container" data-index="${index}">
+    <img alt="Second Floor" data-name="${cdn}two/"><img alt="First Floor" data-name="${first}">
+    </div>`
+  assert.deepEqual(drawingUrls(parse(group(1, cdn + 'optional/') + group(0, 'https://example.test/v/one/'))), [])
+  assert.deepEqual(drawingUrls(parse(group(0, cdn + 'one/'))).map(u => u.href), [cdn + 'one/', cdn + 'two/'])
+})
+
+test('a retry recovers private sheets and never enables 3D based on the design name alone', async t => {
+  const { browser, store } = await fixture(t)
+  const owner = browser(), other = browser()
+  const builder = await owner('/signup', account(), 201)
+  await other('/signup', account(), 201)
+  const { id } = await owner('/communities', community, 201)
+  const save = (sheets: Buffer[]) => saveSource(store, builder.id, id, {
+    file: null, links: [], title: aspen, designs: [{ listing: newberry, sheets }]
+  })
+  const source = save([])
+  const design = (await owner('/workspace')).sources[0].designs[0]
+  const path = '/designs/' + design.id
+  assert.equal(design.hasDrawings, false)
+  await owner(path + '/floors/1', undefined, 404)
+  const sheets = [Buffer.from('first'), Buffer.from('second')]
+  assert.equal(save(sheets).id, source.id)
+  save([])
+  const { sources } = await owner('/workspace') as Workspace
+  assert.equal(sources.length, 1)
+  assert.deepEqual(sources[0].designs, [{ ...design, hasDrawings: true, convertible: false }])
+  for (const n of [1, 2]) {
+    assert.deepEqual(await owner(path + '/floors/' + n), sheets[n - 1])
+    await other(path + '/floors/' + n, undefined, 404)
+  }
+  await owner(path + '/convert', {}, 409)
+  await other(path + '/convert', {}, 404)
+  await browser()(path + '/convert', {}, 401)
+  assert.deepEqual((await other('/workspace')).sources, [])
+})
+
+// Opt in to the live builder site so offline test runs don't depend on third-party content.
+test('Aspen Ridge live import, concurrent conversion, review and approved download',
+  { skip: process.env.PLANSTEAD_LIVE_TESTS !== '1' }, async t => {
+    const { browser, dir } = await fixture(t)
+    const owner = browser(), other = browser()
+    const credentials = account()
+    await owner('/signup', credentials, 201)
+    await owner('/logout', {})
+    await owner('/login', credentials)
+    await other('/signup', account(), 201)
+    const { id } = await owner('/communities', { ...community, name: 'Aspen Ridge', location: 'Lyon Township, MI' }, 201)
+    const submission = await owner('/communities/' + id + '/sources', { url: aspen }, 201)
+    assert.equal(submission.designs, 4)
+    assert.equal(submission.convertible, 1)
+    const { sources } = await owner('/workspace') as Workspace
+    const designs = sources[0].designs
+    assert.deepEqual(designs.map(d => d.name).sort(), ['Continental', 'Linwood', 'Newberry', 'Waverly'])
+    for (const design of designs) {
+      assert.equal(design.hasDrawings, true)
+      for (const n of [1, 2]) {
+        const path = '/designs/' + design.id + '/floors/' + n
+        assert.equal((await owner(path)).readUInt16BE(), 0xffd8)
+        await other(path, undefined, 404)
+      }
+    }
+    const design = designs.find(d => d.convertible)!
+    assert.equal(design.url, newberry.url)
+    const convert = '/designs/' + design.id + '/convert'
+    await other(convert, {}, 404)
+    const [a, b] = await Promise.all([owner(convert, {}), owner(convert, {})])
+    assert.equal(a.id, b.id)
+    assert.equal(readdirSync(join(dir, 'models')).length, 1)
+    const workspace = await owner('/workspace') as Workspace
+    assert.equal(workspace.plans.length, 1)
+    assert.equal(workspace.plans[0].status, 'preview')
+    assert.equal(workspace.sources[0].designs.find(d => d.id === design.id)?.planId, a.id)
+    const path = '/plans/' + a.id
+    for (const image of ['plan', 'doll']) {
+      const expected = readFileSync(join(root, 'server/model/newberry', image + '.webp'))
+      assert.deepEqual(await owner(path + '/' + image), expected)
+    }
+    const preview = await owner(path + '/tour')
+    assert.doesNotMatch(preview, /<script[^>]*\ssrc=|<img[^>]*src="https?:/)
+    const model: Home = JSON.parse(preview.match(/<script id="data" type="application\/json">(.*?)<\/script>/)[1])
+    assert.equal(model.info.name, 'Newberry')
+    assert.deepEqual(model.floors.map(f => f.rooms.length), [8, 8])
+    for (const floor of model.floors) {
+      assert.equal(floor.routes.length, floor.rooms.length - 1)
+      for (const furnished of [true, false]) {
+        const clear = walkTest(floor, furnished)
+        for (const [index, route] of floor.routes.entries()) {
+          assert.deepEqual(route[0], floor.rooms[index].slice(1, 3))
+          assert.deepEqual(route.at(-1), floor.rooms[index + 1].slice(1, 3))
+          for (let i = 1; i < route.length; i++) {
+            const [x, z] = route[i - 1], [u, v] = route[i]
+            const steps = Math.ceil(Math.hypot(u - x, v - z) * 32)
+            for (let j = 0; j <= steps; j++) {
+              assert.ok(clear(x + (u - x) * j / steps, z + (v - z) * j / steps), floor.label + ' route ' + index)
+            }
+          }
+        }
+      }
+    }
+    await owner(path + '/download', undefined, 403)
+    await other(path + '/review', { decision: 'approved' }, 404)
+    await owner(path + '/review', { decision: 'approved' })
+    assert.equal(await owner(path + '/download'), preview)
+    assert.equal((await owner(convert, {})).id, a.id)
+    for (const asset of ['plan', 'doll', 'tour', 'download']) await other(path + '/' + asset, undefined, 404)
+  })

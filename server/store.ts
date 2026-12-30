@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { sampleName } from '../shared.ts'
+import { profileFor } from './model/profiles.ts'
 import type { Account, BuilderPlan, Community, Lead, PlanInfo, SalesCollection, Source, Workspace } from '../shared.ts'
 
 export const root = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -154,10 +155,19 @@ export class Store {
         ...JSON.parse(info), ...row,
         communityIds: placements.filter(entry => entry.plan === row.id).map(entry => entry.community)
       }))
-    const sources = this.all<Omit<Source,'links'> & { links: string }>(
+    const designs = this.all<{id: string; sourceId: string; listing: string; key: string | null; planId: string | null}>(
+      `SELECT id,source_id AS sourceId,listing,drawing_key AS key,plan_id AS planId
+       FROM floor_designs WHERE account_id=? ORDER BY rowid`, owner)
+    const sources = this.all<Omit<Source,'links' | 'designs'> & { links: string }>(
       `SELECT id,community_id AS communityId,kind,title,links,created_at AS createdAt FROM sources
        WHERE account_id=? ORDER BY rowid DESC`, owner)
-      .map(row => ({ ...row, links: JSON.parse(row.links) }))
+      .map(row => ({
+        ...row, links: JSON.parse(row.links),
+        designs: designs.filter(d => d.sourceId === row.id).map(d => ({
+          ...JSON.parse(d.listing), id: d.id, planId: d.planId,
+          hasDrawings: Boolean(d.key), convertible: Boolean(profileFor(d.key))
+        }))
+      }))
     const leads = this.all<Omit<Lead, 'plans'> & { ids: string }>(
       `SELECT l.id,l.name,l.email,l.phone,l.message,l.status,l.created_at AS createdAt,
               s.advisor,s.community_id AS communityId,s.plan_ids AS ids

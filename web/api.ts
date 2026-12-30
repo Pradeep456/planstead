@@ -32,7 +32,7 @@ export function useAction() {
   const lock = useRef(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  async function run(action: () => Promise<void>) {
+  async function run(action: () => Promise<unknown>) {
     if (lock.current) return
     lock.current = true
     setBusy(true)
@@ -56,6 +56,7 @@ function useAccountView<T>(demo: boolean, query: string) {
     try {
       const fresh = await (demo ? api<T>('/demo/start' + query, {}) : api<T>('/workspace' + query))
       setData(fresh)
+      return fresh
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         window.location.replace('/signin')

@@ -79,8 +79,14 @@ export function AddPlan({ path, existing, close, finish }: {
       }
       if (mode === 'pdf' && (!file || file.size > maxPdfBytes)) throw new Error('Choose a PDF up to 40 MB.')
       const destination = path + '/sources' + (mode === 'pdf' ? '?name=' + encodeURIComponent(file!.name) : '')
-      const result = await api<{ matched: boolean; links: number }>(destination, mode === 'pdf' ? file : { url })
+      const result = await api<{ matched: boolean; links: number; designs: number; convertible: number }>(
+        destination, mode === 'pdf' ? file : { url })
       if (result.matched) await finish('plans', 'Your brochure matches seven existing models. Review the previews below.')
+      else if (result.designs) {
+        const count = result.designs + (result.designs === 1 ? ' floor plan.' : ' floor plans.')
+        const ready = result.convertible ? result.convertible + ' ready for 3D.' : 'Drawings need review before 3D conversion.'
+        await finish('plans', 'Found ' + count + ' ' + ready)
+      }
       else if (result.links) await finish('sources', 'Found PDF links on this page. Choose a PDF to submit for modeling.')
       else await finish('sources', 'Submission saved for manual review. The modeling team can now prepare a preview.')
     })
@@ -101,29 +107,31 @@ export function AddPlan({ path, existing, close, finish }: {
         <input type="file" accept="application/pdf,.pdf" onChange={e => setFile(e.target.files?.[0])}/>
       </label>}
       {mode === 'url' && <>
-        <label>Public project page or direct PDF
+        <label>Community page or direct PDF
           <input type="url" maxLength={2000} placeholder="https://builder.com/community" value={url} required onChange={e => setUrl(e.target.value)}/>
         </label>
-        <small>We’ll check this page for linked PDF plans so you can select the right brochure.</small>
+        <small>{busy ? 'Checking the community page and loading any floor drawings. This can take up to a minute.' :
+          'We’ll look for linked PDFs and supported Pulte designs. Reviewed drawings can be converted to 3D here.'}</small>
       </>}
       {mode === 'library' ? <label>Approved plans
         <select value={choice} onChange={e => setChoice(e.target.value)}>
           {existing.map(p => <option value={p.id} key={p.id}>{p.name} · {p.sqft} sq ft</option>)}
         </select>
-      </label> : <p className="muted">New floor plans go to the modeling team for review. You’ll approve each preview before download.</p>}
+      </label> : mode === 'pdf' && <p className="muted">New floor plans go to the modeling team for review. You’ll approve each preview before download.</p>}
       <Alert message={error}/>
       <button className="btn" disabled={busy || (mode === 'pdf' && !file)}>
-        {busy ? 'Working…' : mode === 'pdf' ? 'Submit for review' : mode === 'url' ? 'Read project page' : 'Add to community'}<ArrowRight/>
+        {busy ? (mode === 'url' ? 'Finding floor plans…' : 'Working…') : mode === 'pdf' ? 'Submit for review' : mode === 'url' ? 'Find floor plans' : 'Add to community'}<ArrowRight/>
       </button>
     </form>
   </Modal>
 }
 
-export function Review({ plan, path, finish, close }: {
+export function Review({ plan, path, finish, close, startInTour }: {
   plan: BuilderPlan; path: string; finish: (message: string) => Promise<void>; close: () => void
+  startInTour?: boolean
 }) {
   const { error, run, busy } = useAction()
-  const [tour, setTour] = useState(false)
+  const [tour, setTour] = useState(Boolean(startInTour))
   const [editing, setEditing] = useState(false)
   const [feedback, setFeedback] = useState('')
   function save(decision: 'approved' | 'changes') {
@@ -132,7 +140,8 @@ export function Review({ plan, path, finish, close }: {
       await finish(decision === 'approved' ? 'Plan approved. Your tour is ready to download.' : 'Change request saved.')
     })
   }
-  if (tour) return <Tour current={plan} plans={[plan]} base={'/api' + path} close={() => setTour(false)}/>
+  if (tour) return <Tour current={plan} plans={[plan]} base={'/api' + path} close={() => setTour(false)}
+    action={() => <button className="link-btn" onClick={() => setTour(false)}>Review <ArrowRight/></button>}/>
   return <Modal title={plan.name} close={close}>
     <div className="stack">
       <img className="review-image" src={'/api' + path + '/plans/' + plan.id + '/plan'} alt="Floor plan"/>

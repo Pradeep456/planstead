@@ -18,6 +18,28 @@ const delivery = z.object({
   replace: z.uuid().optional()
 })
 
+type PreviewFiles = { plan: Buffer; doll: Buffer; compressed: Buffer }
+
+// Register the model and its files as one operation. A simultaneous conversion
+// can return the existing plan without writing a second copy of the assets.
+export function savePreview(store: Store, files: PreviewFiles, register: (write: () => string) => string) {
+  const asset = randomUUID()
+  const target = join(store.dir, 'models', asset)
+  function write() {
+    mkdirSync(target, { recursive: true, mode: 0o700 })
+    writeFileSync(join(target, 'plan.webp'), files.plan)
+    writeFileSync(join(target, 'doll.webp'), files.doll)
+    writeFileSync(join(target, 'tour.html.gz'), files.compressed)
+    return asset
+  }
+  try {
+    return store.transaction(() => register(write))
+  } catch (error) {
+    rmSync(target, { recursive: true, force: true })
+    throw error
+  }
+}
+
 // Only the local modeling operator can stage executable, self-contained tour files.
 export function stage(store: Store, sourceId: string, directory: string) {
   const source = required(store.get<{ owner: string; community: string }>(
@@ -25,36 +47,29 @@ export function stage(store: Store, sourceId: string, directory: string) {
   const { replace, ...info } = delivery.parse(JSON.parse(readFileSync(join(directory, 'plan.json'), 'utf8')))
   const html = readFileSync(join(directory, 'tour.html'))
   if (!/<html\b/i.test(html.subarray(0, 4096).toString())) throw new Error('Expected a standalone HTML tour.')
-  const asset = randomUUID()
-  const target = join(store.dir, 'models', asset)
-  mkdirSync(target, { recursive: true })
-  try {
-    for (const file of ['plan.webp', 'doll.webp']) {
-      const bytes = readFileSync(join(directory, file))
-      if (bytes.toString('ascii', 8, 12) !== 'WEBP') throw new Error('Expected WebP images.')
-      writeFileSync(join(target, file), bytes)
-    }
-    writeFileSync(join(target, 'tour.html.gz'), gzipSync(html))
-    return store.transaction(() => {
-      if (!replace) return store.insertPlan(source.owner, source.community, sourceId, asset, info)
-      const changed = store.run(
-        `UPDATE plans SET asset=?,info=?,status='preview',feedback=''
-         WHERE id=? AND account_id=? AND source_id=? AND status='changes'`,
-        asset, JSON.stringify(info), replace, source.owner, sourceId)
-      if (!changed.changes) throw new Error('The plan must belong to this submission and be awaiting changes.')
-      return replace
-    })
-  } catch (error) {
-    rmSync(target, { recursive: true, force: true })
-    throw error
+  const plan = readFileSync(join(directory, 'plan.webp'))
+  const doll = readFileSync(join(directory, 'doll.webp'))
+  for (const bytes of [plan, doll]) {
+    if (bytes.toString('ascii', 8, 12) !== 'WEBP') throw new Error('Expected WebP images.')
   }
+  return savePreview(store, { plan, doll, compressed: gzipSync(html) }, write => {
+    if (!replace) return store.insertPlan(source.owner, source.community, sourceId, write(), info)
+    const changed = store.run(
+      `UPDATE plans SET asset=?,info=?,status='preview',feedback=''
+       WHERE id=? AND account_id=? AND source_id=? AND status='changes'`,
+      write(), JSON.stringify(info), replace, source.owner, sourceId)
+    if (!changed.changes) throw new Error('The plan must belong to this submission and be awaiting changes.')
+    return replace
+  })
 }
 
 export async function sendAsset(store: Store, req: Request, res: Response,
   asset: string, file: string, allowDownload: boolean) {
   const folder = asset.startsWith('heights-') ? join(root, 'showroom', asset) : join(store.dir, 'models', asset)
   if (file === 'plan' || file === 'doll') {
-    return res.sendFile(join(folder, file + '.webp'))
+    // Resolve only the allowlisted filename under the private model directory.
+    // The default storage path itself contains a hidden directory (~/.local).
+    return res.sendFile(file + '.webp', { root: folder })
   }
   if (file !== 'tour' && file !== 'download') throw new Problem(404, 'Unknown asset.')
   if (file === 'download' && !allowDownload) throw new Problem(403, 'Approve the tour to download it.')

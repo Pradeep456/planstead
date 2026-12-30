@@ -30,7 +30,7 @@ function Hero({ signedIn }: { signedIn: boolean }) {
         </nav>
         <div className="nav-account">
           {signedIn ? <a href="/workspace">Dashboard <ArrowUpRight size={16}/></a> : <>
-            <a href="/signin">Sign in</a>
+            <a href="/signin">Builder login</a>
             <a href="/signup" className="btn light">Get started <ArrowUpRight/></a>
           </>}
           <button aria-label={menu ? 'Close menu' : 'Open menu'} className="icon small-only"

@@ -52,6 +52,21 @@ CREATE TABLE IF NOT EXISTS plans (
   FOREIGN KEY(account_id,source_id) REFERENCES sources(account_id,id) ON DELETE CASCADE
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS floor_designs (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  url TEXT NOT NULL,
+  listing TEXT NOT NULL,
+  first_floor BLOB,
+  second_floor BLOB,
+  drawing_key TEXT,
+  plan_id TEXT UNIQUE,
+  UNIQUE(source_id, url),
+  FOREIGN KEY(account_id,source_id) REFERENCES sources(account_id,id) ON DELETE CASCADE,
+  FOREIGN KEY(account_id,plan_id) REFERENCES plans(account_id,id) ON DELETE CASCADE
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS placements (
   account_id TEXT NOT NULL,
   community_id TEXT NOT NULL,

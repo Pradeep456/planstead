@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{{name}} · Planstead</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <style>{{style}}</style>
+</head>
+<body>
+  <canvas id="view" tabindex="0" aria-label="Walk through {{name}} in 3D"></canvas>
+  <div id="interface" hidden>
+    <header>
+      <label id="roomCard" class="glass">
+        <span id="homeName">{{name}}</span>
+        <span class="title"><span id="room"></span><i data-icon="down"></i></span>
+        <span id="dimension"></span>
+        <select id="rooms" aria-label="Jump to a room"></select>
+      </label>
+      <div class="glass switch" id="floors" role="group" aria-label="Floor">
+        <button id="first">First floor</button><button id="second">Second floor</button>
+      </div>
+      <div class="tools">
+        <div class="glass switch" role="group" aria-label="Furniture">
+          <button id="furnished">Furnished</button><button id="shell">Shell</button>
+        </div>
+        <button class="glass round" aria-label="Controls and model notes" id="help"><i data-icon="info"></i></button>
+        <button class="glass round" aria-label="Toggle fullscreen" id="full"><i data-icon="expand"></i></button>
+      </div>
+    </header>
+    <button id="map" class="glass" aria-label="Open overhead plan"><canvas id="mini" width="250" height="300"></canvas></button>
+    <div id="move" class="glass" aria-label="Drag to walk"><span></span></div>
+    <div class="center">
+      <button class="glass" id="stairs" hidden></button>
+      <div class="glass" id="hint"></div>
+      <div id="modes" class="glass switch" role="group" aria-label="Tour view">
+        <button id="walk"><i data-icon="walk"></i>Walk</button>
+        <button id="doll"><i data-icon="box"></i>Dollhouse</button>
+        <button id="plan"><i data-icon="plan"></i>Plan</button>
+        <button id="tour"><i data-icon="play"></i><span>Tour</span></button>
+      </div>
+    </div>
+    <div id="step" class="glass">
+      <button id="prev" aria-label="Previous room"><i data-icon="left"></i></button>
+      <button id="next">Next room<i data-icon="right"></i></button>
+    </div>
+    <div id="zoom" class="glass" hidden>
+      <button id="minus" aria-label="Zoom out">−</button>
+      <button id="fit">Fit</button>
+      <button id="plus" aria-label="Zoom in">+</button>
+    </div>
+  </div>
+  <dialog id="notes">
+    <button id="close" aria-label="Close help">×</button>
+    <h1>Explore {{name}}</h1>
+    <p>Choose a room or floor to jump there. Drag the scene to look around.
+      Walk with WASD, the arrow keys or the touch joystick. Switch floors at the top of the screen or near the stairs.</p>
+    <p>Use <b>Dollhouse</b> to orbit the floor or <b>Plan</b> to look straight down. Tap a spot to enter that room.
+      <b>Tour</b> walks both floors automatically. Choose <b>Shell</b> to remove furniture and fittings.</p>
+    <h2>Model notes</h2><p id="description"></p>
+    <details><summary>Credits</summary><pre>{{credits}}</pre></details>
+  </dialog>
+  <div id="loading" role="status">
+    <h1>{{name}}</h1><p>Opening your 3D tour…</p>
+    <img alt="First and second floor plans" hidden src="{{fallback}}">
+  </div>
+  <script id="data" type="application/json">{{data}}</script>
+  <script>{{viewer}}</script>
+</body>
+</html>

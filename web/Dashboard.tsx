@@ -8,6 +8,7 @@ import { api, rootFor, useAction, useWorkspace } from './api'
 import { Alert, Brand, Modal, ModelNotes, Summary, Tour, Wait } from './ui'
 import { AddPlan, CommunityForm, Review } from './WorkspaceForms'
 import { Handoff } from './Handoff'
+import { Designs } from './Designs'
 
 function Empty({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
   return <div className="empty">
@@ -17,7 +18,7 @@ function Empty({ icon, title, children }: { icon: ReactNode; title: string; chil
   </div>
 }
 
-function InboxList({ leads, path, refresh }: { leads: Lead[]; path: string; refresh: () => Promise<void> }) {
+function InboxList({ leads, path, refresh }: { leads: Lead[]; path: string; refresh: () => Promise<unknown> }) {
   const { busy, run, error } = useAction()
   if (!leads.length) return <Empty icon={<Inbox/>} title="No inquiries yet">
     <p>When buyers request a visit or ask for follow-up from their shared plans, their details will appear here.</p>
@@ -66,7 +67,8 @@ function Submissions({ path, sources, plans, communityId, finish }: {
           <FileText/>
           <div className="grow">
             <h3>{source.title}</h3>
-            <small>{new Date(source.createdAt).toLocaleDateString()} · {prepared.length ?
+            <small>{new Date(source.createdAt).toLocaleDateString()} · {source.designs.length ?
+              source.designs.length + ' floor plans · ' + prepared.length + ' modeled' : prepared.length ?
               prepared.length + ' modeled' : source.links.length ? 'Choose a PDF below' : 'Pending manual review'}</small>
           </div>
           {source.kind === 'pdf' && <a className="icon" aria-label="Download submitted PDF" href={'/api' + path + '/sources/' + source.id}><Download/></a>}
@@ -90,7 +92,7 @@ const nav = [
   { id: 'settings', text: 'Hosting & FAQs', short: 'Settings', icon: Settings2 }
 ] as const
 type Tab = typeof nav[number]['id']
-type Dialog = 'community' | 'add' | 'share' | 'review' | 'tour'
+type Dialog = 'community' | 'add' | 'share' | 'review' | 'tour' | 'conversion'
 
 export function Dashboard({ demo }: {demo: boolean}) {
   const path = rootFor(demo)
@@ -121,6 +123,7 @@ export function Dashboard({ demo }: {demo: boolean}) {
   const leads = data.leads.filter(lead => lead.communityId === community?.id)
   const unread = leads.filter(lead => lead.status === 'New').length
   const sources = data.sources.filter(source => source.communityId === community?.id)
+  const catalogs = sources.filter(source => source.designs.length)
   const close = () => open(null)
   function changeTab(next: Tab) {
     choose(next)
@@ -136,6 +139,14 @@ export function Dashboard({ demo }: {demo: boolean}) {
   async function created(id: string) {
     setSelected(id)
     await finish('plans', 'Community created. Add your first floor plan.')
+  }
+  async function preview(id: string) {
+    const fresh = await load()
+    const plan = fresh?.plans.find(p => p.id === id)
+    if (!plan) throw new Error('Refresh the dashboard to view your model.')
+    setCurrent(plan)
+    notify('')
+    open(plan.status === 'preview' ? 'conversion' : 'tour')
   }
   const addButton = <button className="btn" onClick={() => open('add')}><Plus/>Add plan</button>
 
@@ -199,12 +210,13 @@ export function Dashboard({ demo }: {demo: boolean}) {
         </div>
         {notice && <div className="notice row" role="status"><CircleCheck/><span className="grow">{notice}</span>
           <button onClick={() => notify('')} aria-label="Dismiss" className="icon"><X/></button></div>}
-        {tab === 'plans' && (!plans.length ?
+        {tab === 'plans' && !plans.length && !catalogs.length &&
           <Empty icon={sources.length ? <Clock/> : <Layers/>} title={sources.length ? 'Waiting for previews' : 'Add your first plan'}>
             {sources.length ? <><p>The modeling team will review your submissions.</p>
               <button className="link-btn" onClick={() => changeTab('sources')}>Check submissions <ArrowUpRight/></button></> :
               <p>Submit a PDF or a project URL. Your 3D models will appear here for review and download.</p>}
-          </Empty> : <>
+          </Empty>}
+        {tab === 'plans' && plans.length > 0 && <>
             <div className="library">{plans.map(plan => <article className="plan-row surface" key={plan.id}>
               <img src={'/api' + path + '/plans/' + plan.id + '/doll'} alt=""/>
               <div className="grow">
@@ -225,7 +237,9 @@ export function Dashboard({ demo }: {demo: boolean}) {
               </div>
             </article>)}</div>
             <ModelNotes plans={plans}/>
-          </>)}
+          </>}
+        {tab === 'plans' && catalogs.map(source =>
+          <Designs key={source.id} path={path} source={source} refresh={load} preview={preview}/>)}
         {tab === 'sources' && <Submissions path={path} sources={sources} plans={plans} communityId={community.id}
           finish={text => finish('sources', text)}/>}
         {tab === 'leads' && <InboxList leads={leads} path={path} refresh={load}/>}
@@ -235,7 +249,9 @@ export function Dashboard({ demo }: {demo: boolean}) {
 
         {dialog === 'community' && <Modal title="New community" close={close}><CommunityForm path={path} saved={created}/></Modal>}
         {dialog === 'add' && <AddPlan path={path + '/communities/' + community.id} finish={finish} close={close} existing={existing}/>}
-        {dialog === 'review' && current && <Review plan={current} path={path} close={close} finish={text => finish('plans', text)}/>}
+        {(dialog === 'review' || dialog === 'conversion') && current &&
+          <Review plan={current} path={path} close={close} startInTour={dialog === 'conversion'}
+            finish={text => finish('plans', text)}/>}
         {dialog === 'tour' && current && <Tour current={current} base={'/api' + path} plans={[current]} close={close}/>}
         {dialog === 'share' && <Handoff close={close} data={{ ...community, demo, company: data.account.company, plans: approved }}
           chosen={[]} communityId={community.id}/>}
