@@ -1,0 +1,99 @@
+export type Account = { id: string; company: string; email: string | null; demo: boolean }
+export type FAQ = { question: string; answer: string }
+export type Community = {
+  id: string
+  name: string
+  location: string
+  advisor: string
+  hosted: boolean
+  faqs: FAQ[]
+  answered: number
+}
+
+export type Detail = { label: string; value: string }
+export type PlanInfo = {
+  name: string
+  sqft: number
+  beds: number
+  baths: number
+  facing?: string
+  rooms: Detail[]
+  page?: number
+  areas?: { carpet: number; balcony: number; common: number; external: number; saleable: number }
+}
+
+export type Plan = PlanInfo & { id: string }
+export function areaComparison(plans: Plan[]) {
+  if (plans.length !== 2) return
+  const [smaller, larger] = [...plans].sort((a, b) => a.sqft - b.sqft)
+  if (smaller.sqft === larger.sqft) {
+    return 'Both homes are listed at ' + smaller.sqft.toLocaleString('en-US') + ' sq ft.'
+  }
+  const difference = larger.sqft - smaller.sqft
+  const summary = larger.name + ' has ' + difference.toLocaleString('en-US') +
+    ' more sq ft than ' + smaller.name + '.'
+  const a = smaller.areas
+  const b = larger.areas
+  if (!a || !b) return summary
+  if (smaller.page === 25 && larger.page === 26) {
+    return summary + ' Both have ' + a.carpet.toLocaleString('en-US') +
+      ' sq ft of RERA carpet area. The schedule adds ' + (b.balcony - a.balcony) +
+      ' sq ft outdoors and ' + (b.common - a.common) +
+      ' sq ft of common area. Look for the extra balcony by Bedroom 3 in Flat 6.'
+  }
+  return summary + ' Their RERA carpet areas are ' + b.carpet.toLocaleString('en-US') +
+    ' and ' + a.carpet.toLocaleString('en-US') + ' sq ft respectively.'
+}
+
+export type BuilderPlan = Plan & {
+  communityIds: string[]
+  sourceId: string | null
+  status: 'preview' | 'changes' | 'approved'
+  feedback: string
+}
+export type Source = {
+  id: string
+  communityId: string
+  title: string
+  kind: 'pdf' | 'url'
+  links: string[]
+  createdAt: number
+}
+
+export const leadStatuses = ['New', 'Contacted', 'Visit booked', 'Closed'] as const
+export type Lead = {
+  id: string
+  communityId: string
+  advisor: string
+  name: string
+  email: string
+  phone: string
+  message: string
+  plans: string[]
+  status: typeof leadStatuses[number]
+  createdAt: number
+}
+export type Workspace = {
+  account: Account
+  communities: Community[]
+  plans: BuilderPlan[]
+  sources: Source[]
+  leads: Lead[]
+}
+
+export type Collection = {
+  name: string
+  location: string
+  company: string
+  demo: boolean
+  advisor: string
+  suggestions?: string[]
+  plans: Plan[]
+}
+export type SalesCollection = Collection & { id: string; hosted: boolean }
+export type Answer = { text: string; source: string | null }
+export const monthlyQuestions = 500
+export const maxPdfBytes = 40 * 1024 * 1024
+export const basePrice = 349
+export const volumePrice = 299
+export const monthlyPrice = 20

@@ -1,0 +1,148 @@
+import { randomBytes, randomUUID, createHash } from 'node:crypto'
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { homedir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { mkdirSync, readFileSync } from 'node:fs'
+import type { Account, BuilderPlan, Community, Lead, PlanInfo, SalesCollection, Source, Workspace } from '../shared.ts'
+
+export const root = dirname(dirname(fileURLToPath(import.meta.url)))
+export const dataDir = resolve(process.env.PLANSTEAD_DATA || join(homedir(), '.local/share/planstead'))
+export const samples: (PlanInfo & { asset: string })[] =
+  JSON.parse(readFileSync(join(root, 'showroom/palma.json'), 'utf8'))
+export const palmaDigest = 'acb6451d98d5cdf4be07fceb97522fdf097bac07b8052f20a6af14fccbc7d031'
+export const token = () => randomBytes(24).toString('base64url')
+export const digest = (value: Buffer | string) => createHash('sha256').update(value).digest('hex')
+export const month = () => new Date().toISOString().slice(0, 7)
+
+export class Problem extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+export function required<T>(row: T | undefined, message = 'This item is unavailable.'): T {
+  if (!row) throw new Problem(404, message)
+  return row
+}
+
+type StoredPlan = Pick<BuilderPlan, 'id' | 'status' | 'feedback' | 'sourceId'> & {
+  info: string
+  asset: string
+}
+
+export class Store {
+  db: DatabaseSync
+  dir: string
+
+  constructor(directory = dataDir) {
+    this.dir = directory
+    mkdirSync(directory, { recursive: true, mode: 0o700 })
+    this.db = new DatabaseSync(join(directory, 'planstead.sqlite'))
+    this.db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;')
+    this.db.exec(readFileSync(join(root, 'server/schema.sql'), 'utf8'))
+  }
+
+  get<T>(sql: string, ...values: SQLInputValue[]) {
+    return this.db.prepare(sql).get(...values) as T | undefined
+  }
+
+  all<T>(sql: string, ...values: SQLInputValue[]) {
+    return this.db.prepare(sql).all(...values) as T[]
+  }
+
+  run(sql: string, ...values: SQLInputValue[]) {
+    return this.db.prepare(sql).run(...values)
+  }
+
+  transaction<T>(work: () => T) {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = work()
+      this.db.exec('COMMIT')
+      return result
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  community(owner: string, id: string): Community {
+    const row = required(this.get<Omit<Community, 'faqs' | 'hosted'> & {faqs: string; hosted: number}>(
+      `SELECT c.id,c.name,c.location,c.advisor,c.hosted,c.faqs,COALESCE(u.answers,0) AS answered
+       FROM communities c LEFT JOIN usage u ON u.community_id=c.id AND u.month=?
+       WHERE c.account_id=? AND c.id=?`, month(), owner, id))
+    return { ...row, hosted: Boolean(row.hosted), faqs: JSON.parse(row.faqs) }
+  }
+
+  plan(owner: string, id: string): StoredPlan {
+    return required(this.get<StoredPlan>(
+      `SELECT id,info,asset,status,feedback,source_id AS sourceId FROM plans
+       WHERE account_id=? AND id=?`, owner, id))
+  }
+
+  insertPlan(owner: string, community: string, source: string | null, asset: string, info: PlanInfo) {
+    const id = randomUUID()
+    this.run('INSERT INTO plans(id,account_id,source_id,asset,info,status) VALUES(?,?,?,?,?,?)',
+      id, owner, source, asset, JSON.stringify(info), source ? 'preview' : 'approved')
+    this.run('INSERT INTO placements VALUES(?,?,?)', owner, community, id)
+    return id
+  }
+
+  addSamples(owner: string, community: string, source: string | null) {
+    for (const { asset, ...info } of samples) {
+      this.insertPlan(owner, community, source, asset, info)
+    }
+  }
+
+  createDemo() {
+    const id = randomUUID()
+    const community = randomUUID()
+    const company = 'Myscape'
+    this.run('INSERT INTO accounts(id,company,created_at) VALUES(?,?,?)', id, company, Date.now())
+    this.run(`INSERT INTO communities(id,account_id,name,location,advisor,hosted)
+              VALUES(?,?,?,?,?,1)`, community, id, 'Myscape Palma', 'Hyderabad, India', 'Palma sales team')
+    this.addSamples(id, community, null)
+    return { id, company, demo: true, email: null }
+  }
+
+  showroom(account: Account, communityId?: string): SalesCollection {
+    const id = communityId || required(this.get<{ id: string }>(
+      'SELECT id FROM communities WHERE account_id=? ORDER BY rowid LIMIT 1', account.id)).id
+    const { name, location, advisor, hosted } = this.community(account.id, id)
+    const plans = this.all<{ id: string; info: string }>(
+      `SELECT p.id,p.info FROM plans p JOIN placements l ON l.plan_id=p.id
+       WHERE l.community_id=? AND p.account_id=? AND p.status='approved' ORDER BY p.rowid`,
+      id, account.id).map(plan => ({ id: plan.id, ...JSON.parse(plan.info) }))
+    return { id, name, location, advisor, hosted, company: account.company, demo: account.demo, plans }
+  }
+
+  workspace(account: Account): Workspace {
+    const owner = account.id
+    const communities = this.all<{id: string}>(
+      'SELECT id FROM communities WHERE account_id=? ORDER BY rowid', owner)
+      .map(row => this.community(owner, row.id))
+    const placements = this.all<{plan: string; community: string}>(
+      'SELECT plan_id AS plan, community_id AS community FROM placements WHERE account_id=?', owner)
+    const plans: BuilderPlan[] = this.all<Omit<StoredPlan, 'asset'>>(
+      `SELECT id,info,status,feedback,source_id AS sourceId FROM plans WHERE account_id=? ORDER BY rowid`,
+      owner).map(({info, ...row}) => ({
+        ...JSON.parse(info), ...row,
+        communityIds: placements.filter(entry => entry.plan === row.id).map(entry => entry.community)
+      }))
+    const sources = this.all<Omit<Source,'links'> & { links: string }>(
+      `SELECT id,community_id AS communityId,kind,title,links,created_at AS createdAt FROM sources
+       WHERE account_id=? ORDER BY rowid DESC`, owner)
+      .map(row => ({ ...row, links: JSON.parse(row.links) }))
+    const leads = this.all<Omit<Lead, 'plans'> & { ids: string }>(
+      `SELECT l.id,l.name,l.email,l.phone,l.message,l.status,l.created_at AS createdAt,
+              s.advisor,s.community_id AS communityId,s.plan_ids AS ids
+       FROM leads l JOIN shortlists s ON s.token=l.token JOIN communities c ON c.id=s.community_id
+       WHERE c.account_id=? ORDER BY l.created_at DESC`, owner).map(({ ids, ...lead }) => ({
+        ...lead, plans: (JSON.parse(ids) as string[]).map(id => plans.find(p => p.id === id)?.name || 'Plan')
+      }))
+    return { account, communities, plans, sources, leads }
+  }
+}
