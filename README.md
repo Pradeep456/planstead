@@ -17,8 +17,8 @@ Open port 4317 in a browser. For QR codes, visit the site from an origin the buy
 
 Set `PLANSTEAD_LIVE_TESTS=1` when running `npm test` to exercise Aspen Ridge against the current Pulte website. This also checks both floors, concurrent conversion, private assets and the approved download.
 
-- Open `/demo` to try the showroom. Select the hearts on Tower A Flats 5 and 6, choose **Create QR code**, confirm the sales contact, then choose **Open buyer view**. Try “What do I get for 112 extra sq ft?” Use fictional information to request a visit.
-- Open `/demo/workspace` in the original showroom browser and choose **Buyer inbox** to see the request. Sample accounts are temporary and have separate sessions.
+- Open `/demo` to try the showroom. Select the hearts on Tower A Flats 5 and 6 and choose **Compare**. Choose **Open buyer view** to try the sample chat and request a visit using fictional contact details.
+- Open `/demo/workspace` in the original browser and choose **Buyer inbox** to see the request. The sample dashboard is read-only. Choose **Builder login** or **Create account** to manage communities and plans, download approved tours, enable hosting, configure chat, create personal QR links and update leads.
 - Open `/signup` to create a builder account. Add a community, set the sales contact and choose whether to enable hosting. Upload the original sample brochure to preview all seven previously modeled layouts. Review and approve each one to enable the offline HTML download and showroom. The downloaded tour works directly in a WebGL browser. QR sharing, inquiries and Q&A use the server.
 - To try the URL workflow, create **Aspen Ridge** in Lyon Township, MI. Choose **Add plan → Project URL**, paste [the community URL](https://www.pulte.com/homes/michigan/detroit/lyon-township/aspen-ridge-211406) and choose **Find floor plans**. Check both drawings on each card. Select **Convert to 3D** on Newberry, switch floors, then choose **Review → Approve → Download**. The HTML runs offline with WebGL 2.
 - Use **Hosting & FAQs** to manage answers and hosting. Turning off hosting suspends buyer links and website chat.

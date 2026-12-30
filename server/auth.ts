@@ -41,6 +41,12 @@ export function signedIn(store: Store, req: Request): Account {
   return account
 }
 
+export function signedInBuilder(store: Store, req: Request): Account {
+  const account = signedIn(store, req)
+  if (account.demo) throw new Problem(403, 'The sample workspace is read-only. Sign in with a builder account to continue.')
+  return account
+}
+
 function cookieOptions(req: Request) {
   return {
     httpOnly: true,
@@ -64,7 +70,11 @@ function start(store: Store, req: Request, res: Response, owner: string) {
 export function authRoutes(router: Router, store: Store) {
   function accountView(req: Request, account: Account) {
     if (req.query.view !== 'showroom') return store.workspace(account)
-    return store.showroom(account, z.uuid().optional().parse(req.query.community))
+    const showroom = store.showroom(account, z.uuid().optional().parse(req.query.community))
+    if (account.demo && req.method === 'POST' && showroom.hosted && showroom.plans.length) {
+      showroom.sampleToken = store.sampleChat(showroom)
+    }
+    return showroom
   }
 
   router.get('/session', (req, res) => {

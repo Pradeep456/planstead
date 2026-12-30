@@ -12,7 +12,7 @@ import { saveSource } from '../server/builder.ts'
 import { drawingUrls, listings } from '../server/catalog.ts'
 import { walkTest } from '../server/model/walk.ts'
 import type { Home } from '../server/model/types.ts'
-import { Store, root } from '../server/store.ts'
+import { Store, root, token } from '../server/store.ts'
 import { stage } from '../server/files.ts'
 import { discoverLinks, projectUrl, publicAddress } from '../server/intake.ts'
 import type { PlanReading, Workspace } from '../shared.ts'
@@ -48,7 +48,15 @@ async function fixture(t: TestContext) {
       return result.headers.get('content-type')?.includes('application/json') ? JSON.parse(text) : text
     }
   }
-  return { store, browser, dir, origin }
+  async function builderWithPlans() {
+    const client = browser()
+    const builder = await client('/signup', account(), 201)
+    const site = await client('/communities', { ...community, advisor: 'Sales team' }, 201)
+    store.addSamples(builder.id, site.id, null)
+    const workspace: Workspace = await client('/workspace')
+    return { client, workspace }
+  }
+  return { store, browser, builderWithPlans, dir, origin }
 }
 
 const community = { name: 'Oak Grove', location: 'Tempe, AZ', advisor: 'Jamie', hosted: true,
@@ -119,7 +127,43 @@ test('builder sign-in, private intake, revision round, reuse and revocable shari
   assert.equal((await other('/workspace')).plans.length, 0)
 })
 
-test('individual sample sessions, scoped links, after-hours answers and private lead handoff', async t => {
+test('sample sessions can browse tours but cannot manage communities, plans, downloads or hosting', async t => {
+  const { browser, store } = await fixture(t)
+  const visitor = browser()
+  await visitor('/demo/communities', community, 401)
+  const sample: Workspace = await visitor('/demo/start', {})
+  const current = sample.communities[0]
+  const route = '/demo/communities/' + current.id
+  const pdf = Buffer.from('%PDF-1.5\n%local test fixture\n%%EOF')
+  await visitor('/communities', community, 401)
+  await visitor('/communities/' + current.id + '/sources', pdf, 401)
+  await visitor('/communities/' + current.id + '/sources', { url: 'https://example.test/' }, 401)
+  await visitor('/communities/' + current.id + '/plans', { id: sample.plans[0].id }, 401)
+  await visitor('/demo/communities', community, 403)
+  await visitor(route, { ...current, hosted: false }, 403, 'PUT')
+  await visitor(route + '/sources', pdf, 403)
+  await visitor(route + '/sources', { url: 'https://example.test/project' }, 403)
+  await visitor(route + '/plans', { id: sample.plans[0].id }, 403)
+  const ids = [sample.plans[0].id]
+  await visitor(route + '/share', { ids }, 403)
+  await visitor(route + '/widget', { ids, origin: 'https://example.test' }, 403, 'PUT')
+  await visitor(route + '/widget', undefined, 403, 'DELETE')
+  const plan = '/demo/plans/' + ids[0]
+  await visitor(plan + '/download', undefined, 403)
+  await visitor(plan + '/review', { decision: 'approved' }, 403)
+  assert.match(await visitor(plan + '/tour'), /Planstead Heights/)
+  assert.deepEqual(await visitor('/demo/start', {}), sample)
+
+  // A sample session created before the restriction can already have its own submissions.
+  const source = saveSource(store, sample.account.id, current.id, { file: pdf, title: 'Earlier plan', links: [] })
+  await visitor('/demo/sources/' + source.id, undefined, 403)
+  await visitor('/demo/vision/' + source.id, {}, 403)
+  await visitor('/demo/vision/' + source.id, { scope: 'submission', revision: 1, notes: 'Test' }, 403, 'PUT')
+  await visitor('/demo/designs/' + randomUUID() + '/convert', {}, 403)
+  await visitor('/demo/designs/' + randomUUID() + '/floors/1', undefined, 403)
+})
+
+test('sample showroom provides a fixed buyer chat per session and a read-only inbox', async t => {
   const { browser, store } = await fixture(t)
   const sample = browser('/api/demo'), other = browser('/api/demo'), buyer = browser()
   const first: Workspace = await sample('/start', {})
@@ -129,19 +173,49 @@ test('individual sample sessions, scoped links, after-hours answers and private 
   assert.notEqual(first.account.id, second.account.id)
   assert.equal((await sample('/start', {})).account.id, first.account.id)
   assert.equal(first.plans.length, 7)
+  const showroom = await sample('/start?view=showroom', {})
+  assert.equal(showroom.plans.length, 7)
+  assert.ok(!('leads' in showroom || 'sources' in showroom || 'account' in showroom || 'faqs' in showroom))
+  assert.equal((await sample('/start?view=showroom', {})).sampleToken, showroom.sampleToken)
+  assert.notEqual((await other('/start?view=showroom', {})).sampleToken, showroom.sampleToken)
+  await other('/start?view=showroom&community=' + showroom.id, {}, 404)
+  const link = '/s/' + showroom.sampleToken
+  assert.equal((await buyer(link)).plans.length, 7)
+  const id = first.plans[1].id
+  assert.match((await buyer(link + '/ask', { id, question: 'How big is the living room?' })).text, /21′8″/)
+  await buyer(link + '/contact', { name: 'Taylor', email: 'guest@example.test', message: 'May I visit?', consent: true }, 201)
+  const lead = (await sample('/workspace')).leads[0]
+  await sample('/leads/' + lead.id, { status: 'Contacted' }, 403, 'PATCH')
+  assert.equal((await sample('/workspace')).leads[0].status, 'New')
+  assert.equal((await other('/workspace')).leads.length, 0)
+
+  const source = saveSource(store, first.account.id, showroom.id, { file: Buffer.from('test'), title: 'Legacy', links: [] })
+  const imported = store.insertPlan(first.account.id, showroom.id, source.id, 'legacy', {
+    name: 'Old import', sqft: 1500, beds: 2, baths: 2, rooms: []
+  })
+  store.run("UPDATE plans SET status='approved' WHERE id=?", imported)
+  assert.equal((await sample('/start?view=showroom', {})).sampleToken, undefined)
+  assert.equal((await buyer(link)).plans.length, 7)
+})
+
+test('builder shortlists, after-hours answers and private lead handoff', async t => {
+  const { browser, builderWithPlans, store } = await fixture(t)
+  const { client: owner, workspace: first } = await builderWithPlans()
+  const { client: other, workspace: second } = await builderWithPlans()
+  const buyer = browser()
   const [a, b, c] = first.plans
   const url = '/communities/' + first.communities[0].id + '/share'
   const ids = [b.id, a.id]
   await other(url, { ids }, 404)
-  await sample(url, { ids: [second.plans[0].id] }, 404)
-  const link = '/s/' + (await sample(url, { ids, advisor: 'Alex' }, 201)).token
+  await owner(url, { ids: [second.plans[0].id] }, 404)
+  const link = '/s/' + (await owner(url, { ids, advisor: 'Alex' }, 201)).token
   assert.deepEqual((await buyer(link)).plans.map((p: { id: string }) => p.id), ids)
   await buyer(link + '/plans/' + c.id + '/tour', undefined, 404)
   await buyer(link + '/plans/' + b.id + '/download', undefined, 403)
   assert.match(await buyer(link + '/plans/' + b.id + '/tour'), /Planstead Heights · Tower A · Flats 2/)
   assert.match((await buyer(link + '/ask', { id: b.id, question: 'How big is the living room?' })).text, /21′8″/)
   const [flat5, flat6] = first.plans.slice(3, 5)
-  const pair = '/s/' + (await sample(url, { ids: [flat6.id, flat5.id] }, 201)).token
+  const pair = '/s/' + (await owner(url, { ids: [flat6.id, flat5.id] }, 201)).token
   const comparison = await buyer(pair + '/ask', { id: flat5.id, question: 'What do I get for 112 extra sq ft?' })
   assert.match(comparison.text, /112.*1,568.*82.*30.*Bedroom 3/)
   assert.equal((await buyer(pair + '/ask', { id: flat5.id, question: 'How much bigger is Flat 6?' })).text, comparison.text)
@@ -156,19 +230,16 @@ test('individual sample sessions, scoped links, after-hours answers and private 
   await buyer(link + '/contact', lead, 201)
   await buyer(link + '/contact', lead, 201)
   await buyer(link + '/contact', { ...lead, message: 'Is Monday open?' }, 201)
-  const { leads } = await sample('/workspace') as Workspace
+  const { leads } = await owner('/workspace') as Workspace
   assert.equal(leads.length, 1)
   assert.equal(leads[0].advisor, 'Alex')
   assert.deepEqual(leads[0].plans, [b.name, a.name])
   assert.equal(leads[0].message, 'May I visit?\nIs Monday open?')
-  const showroom = await sample('/start?view=showroom', {})
-  assert.equal(showroom.plans.length, 7)
-  assert.ok(!('leads' in showroom || 'sources' in showroom || 'account' in showroom || 'faqs' in showroom))
   assert.equal((await other('/workspace')).leads.length, 0)
   assert.ok(!JSON.stringify(await buyer(link)).includes(lead.email))
   await other('/leads/' + leads[0].id, { status: 'Contacted' }, 404, 'PATCH')
-  await sample('/leads/' + leads[0].id, { status: 'Contacted' }, 200, 'PATCH')
-  assert.equal((await sample('/workspace')).leads[0].status, 'Contacted')
+  await owner('/leads/' + leads[0].id, { status: 'Contacted' }, 200, 'PATCH')
+  assert.equal((await owner('/workspace')).leads[0].status, 'Contacted')
 })
 
 test('existing sample QR codes keep their plans and custom contacts through the rename', async t => {
@@ -176,10 +247,11 @@ test('existing sample QR codes keep their plans and custom contacts through the 
   const sample = browser('/api/demo')
   const buyer = browser()
   const { communities, plans } = await sample('/start', {}) as Workspace
-  const share = '/communities/' + communities[0].id + '/share'
   const ids = [plans[0].id]
-  const original = await sample(share, { ids, advisor: 'Palma sales team' }, 201)
-  const custom = await sample(share, { ids, advisor: 'Jamie' }, 201)
+  const original = token(), custom = token()
+  for (const [key, advisor] of [[original, 'Palma sales team'], [custom, 'Jamie']]) {
+    store.run('INSERT INTO shortlists VALUES(?,?,?,?,?)', key, communities[0].id, advisor, JSON.stringify(ids), Date.now())
+  }
   const builder = browser()
   await builder('/signup', { ...account(), company: 'Myscape' }, 201)
   await builder('/communities', { ...community, name: 'Myscape Palma' }, 201)
@@ -193,12 +265,12 @@ test('existing sample QR codes keep their plans and custom contacts through the 
   const upgraded = new Store(dir)
   upgraded.db.close()
 
-  const link = '/s/' + original.token
+  const link = '/s/' + original
   const saved = await buyer(link)
   assert.equal(saved.name, 'Planstead Heights')
   assert.equal(saved.company, 'Planstead demo')
   assert.equal(saved.advisor, 'Demo sales team')
-  assert.equal((await buyer('/s/' + custom.token)).advisor, 'Jamie')
+  assert.equal((await buyer('/s/' + custom)).advisor, 'Jamie')
   assert.match(await buyer(link + '/plans/' + ids[0] + '/tour'), /Planstead Heights · Tower A · Flat 1/)
   assert.equal((await sample('/workspace')).communities[0].advisor, saved.advisor)
   const real = await builder('/workspace')
@@ -388,10 +460,10 @@ test('changed drawings invalidate prior reviews and a failed read is retryable',
 })
 
 test('widget scopes framing, messages, consent and advisor handoff to the right visitor and community', async t => {
-  const { browser, store, origin } = await fixture(t)
-  const owner = browser('/api/demo'), other = browser('/api/demo'), buyer = browser()
-  const { plans, communities } = await owner('/start', {}) as Workspace
-  const second = await other('/start', {}) as Workspace
+  const { browser, builderWithPlans, store, origin } = await fixture(t)
+  const { client: owner, workspace: { plans, communities } } = await builderWithPlans()
+  const { client: other, workspace: second } = await builderWithPlans()
+  const buyer = browser()
   const c = communities[0], id = plans[0].id
   const route = '/communities/' + c.id
   const install = { origin: 'https://www.builder.example/homes', ids: [id, plans[2].id] }

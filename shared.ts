@@ -152,7 +152,7 @@ export type Collection = {
   suggestions?: string[]
   plans: Plan[]
 }
-export type SalesCollection = Collection & { id: string; hosted: boolean }
+export type SalesCollection = Collection & { id: string; hosted: boolean; sampleToken?: string }
 export const sampleName = 'Planstead Heights'
 export const monthlyQuestions = 500
 export const maxPdfBytes = 40 * 1024 * 1024

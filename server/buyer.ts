@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Router } from 'express'
 import { z } from 'zod'
 import type { Collection, FAQ, Plan } from '../shared.ts'
-import { signedIn } from './auth.ts'
+import { signedInBuilder } from './auth.ts'
 import { sendAsset } from './files.ts'
 import { chatRoutes, chatSession, verifySession } from './conversations.ts'
 import { Problem, required, Store, token } from './store.ts'
@@ -63,7 +63,7 @@ function websiteOrigin(value: string) {
 
 export function buyerRoutes(router: Router, store: Store) {
   router.post('/communities/:id/share', (req, res) => {
-    const owner = signedIn(store, req).id
+    const owner = signedInBuilder(store, req).id
     const community = store.community(owner, req.params.id)
     if (!community.hosted) throw new Problem(403, 'Turn on hosting to share this collection.')
     const { ids, advisor } = z.object({
@@ -75,7 +75,7 @@ export function buyerRoutes(router: Router, store: Store) {
   })
 
   router.put('/communities/:id/widget', (req, res) => {
-    const community = store.community(signedIn(store, req).id, req.params.id)
+    const community = store.community(signedInBuilder(store, req).id, req.params.id)
     if (!community.hosted) throw new Problem(403, 'Enable hosting to install website chat.')
     const { ids, origin } = z.object({
       ids: planIds, origin: z.string().trim().max(2048).transform(websiteOrigin)
@@ -95,7 +95,7 @@ export function buyerRoutes(router: Router, store: Store) {
   })
 
   router.delete('/communities/:id/widget', (req, res) => {
-    const community = store.community(signedIn(store, req).id, req.params.id)
+    const community = store.community(signedInBuilder(store, req).id, req.params.id)
     store.run('UPDATE widgets SET active=0 WHERE community_id=?', community.id)
     res.json({ ok: true })
   })

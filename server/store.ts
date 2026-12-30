@@ -156,6 +156,26 @@ export class Store {
     return { id, name, location, advisor, hosted, company: account.company, demo: account.demo, plans }
   }
 
+  // Give each sample showroom a single, fixed buyer chat. Never publish a
+  // visitor's own imports from a previously writable sample workspace.
+  sampleChat(showroom: SalesCollection) {
+    return this.transaction(() => {
+      const seeded = this.all<{ id: string }>(
+        `SELECT p.id FROM placements l JOIN plans p ON p.id=l.plan_id
+         WHERE l.community_id=? AND p.source_id IS NULL AND p.status='approved' ORDER BY p.rowid`,
+        showroom.id)
+      if (seeded.length !== showroom.plans.length) return
+      const ids = JSON.stringify(seeded.map(plan => plan.id))
+      const existing = this.get<{ token: string }>(
+        `SELECT token FROM shortlists WHERE community_id=? AND plan_ids=? AND advisor=?
+         AND token NOT IN (SELECT token FROM widgets) LIMIT 1`, showroom.id, ids, showroom.advisor)
+      if (existing) return existing.token
+      const key = token()
+      this.run('INSERT INTO shortlists VALUES(?,?,?,?,?)', key, showroom.id, showroom.advisor, ids, Date.now())
+      return key
+    })
+  }
+
   workspace(account: Account): Workspace {
     const owner = account.id
     const communities = this.all<{id: string}>(

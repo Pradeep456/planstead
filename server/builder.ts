@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { raw, type Router } from 'express'
 import { z } from 'zod'
 import { leadStatuses, maxPdfBytes } from '../shared.ts'
-import { signedIn } from './auth.ts'
+import { signedIn, signedInBuilder } from './auth.ts'
 import { sendAsset } from './files.ts'
 import { checkPdf, importProject, type ImportedDesign } from './intake.ts'
 import { convert } from './model/convert.ts'
@@ -65,7 +65,7 @@ export function saveSource(store: Store, owner: string, community: string,
 
 export function builderRoutes(router: Router, store: Store) {
   router.post('/communities', (req, res) => {
-    const owner = signedIn(store, req).id
+    const owner = signedInBuilder(store, req).id
     const input = settings.parse(req.body)
     const id = randomUUID()
     store.run(
@@ -75,7 +75,7 @@ export function builderRoutes(router: Router, store: Store) {
   })
 
   router.put('/communities/:id', (req, res) => {
-    const owner = signedIn(store, req).id
+    const owner = signedInBuilder(store, req).id
     const current = store.community(owner, req.params.id)
     const input = settings.parse(req.body)
     store.transaction(() => {
@@ -91,10 +91,10 @@ export function builderRoutes(router: Router, store: Store) {
   })
 
   router.post('/communities/:id/sources', (req, _res, next) => {
-    store.community(signedIn(store, req).id, req.params.id)
+    store.community(signedInBuilder(store, req).id, req.params.id)
     next()
   }, raw({ type: 'application/pdf', limit: maxPdfBytes, inflate: false }), async (req, res) => {
-    const owner = signedIn(store, req).id
+    const owner = signedInBuilder(store, req).id
     const community = store.community(owner, req.params.id)
     if (req.is('application/pdf')) {
       checkPdf(req.body)
@@ -107,7 +107,7 @@ export function builderRoutes(router: Router, store: Store) {
   })
 
   router.get('/sources/:id', (req, res) => {
-    const owner = signedIn(store, req).id
+    const owner = signedInBuilder(store, req).id
     const row = store.get<{document: Uint8Array}>(
       "SELECT document FROM sources WHERE id=? AND account_id=? AND kind='pdf'", req.params.id, owner)
     if (!row) throw new Problem(404, 'File unavailable.')
@@ -116,7 +116,7 @@ export function builderRoutes(router: Router, store: Store) {
   })
 
   router.get('/designs/:id/floors/:level', (req, res) => {
-    const owner = signedIn(store, req).id
+    const owner = signedInBuilder(store, req).id
     const level = z.enum(['1', '2']).parse(req.params.level)
     const row = required(store.get<{ image: Uint8Array | null }>(
       `SELECT CASE ? WHEN '1' THEN first_floor ELSE second_floor END AS image
@@ -126,12 +126,12 @@ export function builderRoutes(router: Router, store: Store) {
   })
 
   router.post('/designs/:id/convert', async (req, res) => {
-    const owner = signedIn(store, req).id
+    const owner = signedInBuilder(store, req).id
     res.json({ id: await convert(store, owner, req.params.id) })
   })
 
   router.post('/plans/:id/review', (req, res) => {
-    const owner = signedIn(store, req).id
+    const owner = signedInBuilder(store, req).id
     const plan = store.plan(owner, req.params.id)
     const input = z.discriminatedUnion('decision', [
       z.object({ decision: z.literal('approved') }),
@@ -144,7 +144,7 @@ export function builderRoutes(router: Router, store: Store) {
   })
 
   router.post('/communities/:id/plans', (req, res) => {
-    const owner = signedIn(store, req).id
+    const owner = signedInBuilder(store, req).id
     const destination = store.community(owner, req.params.id)
     const id = z.uuid().parse(req.body?.id)
     const plan = store.plan(owner, id)
@@ -154,12 +154,13 @@ export function builderRoutes(router: Router, store: Store) {
   })
 
   router.get('/plans/:id/:file', async (req, res) => {
-    const plan = store.plan(signedIn(store, req).id, req.params.id)
+    const account = req.params.file === 'download' ? signedInBuilder(store, req) : signedIn(store, req)
+    const plan = store.plan(account.id, req.params.id)
     await sendAsset(store, req, res, plan.asset, req.params.file, plan.status === 'approved')
   })
 
   router.patch('/leads/:id', (req, res) => {
-    const owner = signedIn(store, req).id
+    const owner = signedInBuilder(store, req).id
     const status = z.enum(leadStatuses).parse(req.body?.status)
     const updated = store.run(
       `UPDATE leads SET status=? WHERE id=? AND token IN (

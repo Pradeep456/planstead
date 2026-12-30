@@ -1,7 +1,7 @@
 import type { Router } from 'express'
 import { z } from 'zod'
 import type { PlanReading, Review } from '../shared.ts'
-import { signedIn } from './auth.ts'
+import { signedInBuilder } from './auth.ts'
 import type { Attachment } from './gemini.ts'
 import { Problem, required, type Store } from './store.ts'
 
@@ -86,7 +86,7 @@ async function analyze(store: Store, owner: string, id: string) {
 export function visionRoutes(router: Router, store: Store) {
   const pending = new Map<string, Promise<Review>>()
   router.post('/vision/:id', async (req, res) => {
-    const owner = signedIn(store, req).id
+    const owner = signedInBuilder(store, req).id
     const id = z.uuid().parse(req.params.id)
     const existing = stored(store, owner, id)
     if (existing) return res.json(existing)
@@ -101,7 +101,7 @@ export function visionRoutes(router: Router, store: Store) {
   })
 
   router.put('/vision/:id', (req, res) => {
-    const owner = signedIn(store, req).id
+    const owner = signedInBuilder(store, req).id
     const { notes, revision, scope } = z.object({
       notes: z.string().trim().max(8000), revision: z.number().int(),
       scope: z.union([z.uuid(), z.literal('submission')])

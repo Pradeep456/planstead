@@ -3,13 +3,13 @@ import {
   ArrowLeft, ArrowUpRight, Box, Columns2, Heart, MapPin, MessageCircle,
   QrCode, Send, Share2, X
 } from 'lucide-react'
-import { areaComparison, type Collection, type Plan } from '../shared.ts'
+import { areaComparison, type Collection, type Plan, type SalesCollection } from '../shared.ts'
 import { api, rootFor, useAction, useSalesFloor } from './api'
 import { Contact, Handoff, ShareLink } from './Handoff'
 import { Questions } from './Chat'
 import { Alert, Brand, formatArea, Modal, ModelNotes, PlanSelect, Summary, Tour, Wait } from './ui'
 
-type Selection = { data: Collection; path: string; community?: { id: string; hosted: boolean } }
+type Selection = { data: Collection; path: string; community?: SalesCollection }
 
 function Compare({ plans, base, start, close, walk }: {
   plans: Plan[]; base: string; start: Plan[]; close: () => void; walk: (plan: Plan) => void
@@ -64,12 +64,14 @@ function Showroom({ data, path, community }: Selection) {
   const [message, setMessage] = useState('')
   const [favorites, setFavorites] = useState<string[]>([])
   const buyer = !community
+  const builder = community && !community.demo
   const chat = useAction()
-  const [chatPath, setChatPath] = useState(buyer ? path : '')
+  const samplePath = community?.sampleToken ? '/s/' + community.sampleToken : ''
+  const [chatPath, setChatPath] = useState(buyer ? path : samplePath)
   const chatPlans = data.plans.slice(0, 12)
   function openChat() {
     void chat.run(async () => {
-      if (community && !chatPath) {
+      if (builder && !chatPath) {
         const share = await api<{token: string}>(path + '/communities/' + community.id + '/share',
           { ids: chatPlans.map(p => p.id) })
         setChatPath('/s/' + share.token)
@@ -119,9 +121,10 @@ function Showroom({ data, path, community }: Selection) {
         </div>
         <div className="row actions">
           {data.plans.length > 1 && <button className="btn outline" onClick={() => setPanel('compare')}><Columns2/>Compare</button>}
-          {(buyer || community.hosted) && <button className={buyer ? 'btn' : 'btn outline'} disabled={chat.busy}
+          {(chatPath || (builder && community.hosted)) && <button className={buyer ? 'btn' : 'btn outline'} disabled={chat.busy}
             onClick={openChat}><MessageCircle/>Ask a question</button>}
-          {community && (community.hosted ? share : <a className="btn" href={back + '&tab=settings'}>Enable sharing</a>)}
+          {samplePath && <a className="btn" href={samplePath}>Open buyer view <ArrowUpRight/></a>}
+          {builder && (community.hosted ? share : <a className="btn" href={back + '&tab=settings'}>Enable sharing</a>)}
         </div>
       </div>
       <Alert message={chat.error}/>
@@ -152,14 +155,14 @@ function Showroom({ data, path, community }: Selection) {
       <button className="icon" onClick={() => setFavorites([])} aria-label="Clear shortlist"><X/></button>
       <strong>{favorites.length} selected</strong>
       {favorites.length >= 2 && <button className="link-btn" onClick={() => setPanel('compare')}>Compare</button>}
-      {share}
+      {builder && share}
     </div>}
     {panel === 'tour' && <Tour plans={data.plans} base={base} current={active} close={close}
       action={plan => buyer ? <button aria-label="Ask about this plan" className="icon" onClick={() => open('ask', plan)}><MessageCircle/></button> :
         community.hosted ? favorite(plan) : null}/>}
     {(panel === 'details' || panel === 'compare') && <Compare plans={data.plans} base={base}
       start={panel === 'compare' ? compare : [active]} close={close} walk={plan => open('tour', plan)}/>}
-    {panel === 'share' && (community ?
+    {panel === 'share' && (builder ?
       <Handoff data={data} communityId={community.id} chosen={favorites} close={close}/> :
       <Modal title="Share your homes" close={close}><ShareLink url={location.origin + location.pathname} demo={data.demo}/></Modal>)}
     {panel === 'ask' && <Questions path={chatPath} data={{...data, plans: chatPlans}} showroom={!buyer}

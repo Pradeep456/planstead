@@ -20,7 +20,7 @@ function Empty({ icon, title, children }: { icon: ReactNode; title: string; chil
   </div>
 }
 
-function InboxList({ leads, path, refresh }: { leads: Lead[]; path: string; refresh: () => Promise<unknown> }) {
+function InboxList({ leads, path, refresh }: { leads: Lead[]; path: string; refresh?: () => Promise<unknown> }) {
   const { busy, run, error } = useAction()
   if (!leads.length) return <Empty icon={<Inbox/>} title="No inquiries yet">
     <p>When buyers request a visit or ask for follow-up from their shared plans, their details will appear here.</p>
@@ -30,7 +30,7 @@ function InboxList({ leads, path, refresh }: { leads: Lead[]; path: string; refr
     {leads.map(lead => <article className="surface lead" key={lead.id}>
       <div className="row spread">
         <div><h3>{lead.name}</h3><small>{new Date(lead.createdAt).toLocaleString()} · {lead.advisor}</small></div>
-        <div className="select">
+        {refresh ? <div className="select">
           <select value={lead.status} disabled={busy} aria-label={'Inquiry status for ' + lead.name}
             onChange={e => {
               const status = e.target.value
@@ -41,7 +41,7 @@ function InboxList({ leads, path, refresh }: { leads: Lead[]; path: string; refr
             }}>
             {leadStatuses.map(status => <option key={status}>{status}</option>)}
           </select><ChevronDown/>
-        </div>
+        </div> : <small>{lead.status}</small>}
       </div>
       <div className="pills">{lead.plans.map((name, i) => <span key={i}>{name}</span>)}</div>
       <p className="inquiry">{lead.message}</p>
@@ -101,9 +101,10 @@ type Dialog = 'community' | 'add' | 'share' | 'review' | 'tour' | 'conversion'
 
 export function Dashboard({ demo }: {demo: boolean}) {
   const path = rootFor(demo)
+  const tabs = demo ? nav.filter(item => item.id === 'plans' || item.id === 'leads') : nav
   const params = new URLSearchParams(location.search)
   const [selected, setSelected] = useState(params.get('c'))
-  const [tab, choose] = useState<Tab>(nav.find(t => t.id === params.get('tab'))?.id || 'plans')
+  const [tab, choose] = useState<Tab>(tabs.find(t => t.id === params.get('tab'))?.id || 'plans')
   const [dialog, open] = useState<Dialog | null>(null)
   const [current, setCurrent] = useState<BuilderPlan>()
   const [notice, notify] = useState('')
@@ -130,6 +131,7 @@ export function Dashboard({ demo }: {demo: boolean}) {
   const unread = leads.filter(lead => lead.status === 'New').length
   const sources = data.sources.filter(source => source.communityId === community?.id)
   const catalogs = sources.filter(source => source.designs.length)
+  const planTab = tab === 'plans' || tab === 'sources'
   const close = () => open(null)
   function changeTab(next: Tab) {
     choose(next)
@@ -146,15 +148,21 @@ export function Dashboard({ demo }: {demo: boolean}) {
     setSelected(id)
     await finish('plans', 'Community created. Add your first floor plan.')
   }
+  function canReview(plan: BuilderPlan) {
+    return !demo && plan.status === 'preview'
+  }
   async function preview(id: string) {
     const fresh = await load()
     const plan = fresh?.plans.find(p => p.id === id)
     if (!plan) throw new Error('Refresh the dashboard to view your model.')
     setCurrent(plan)
     notify('')
-    open(plan.status === 'preview' ? 'conversion' : 'tour')
+    open(canReview(plan) ? 'conversion' : 'tour')
   }
-  const addButton = <button className="btn" onClick={() => open('add')}><Plus/>Add plan</button>
+  const builderPrompt = <div className="notice row">
+    <span className="grow">This sample is read-only. Sign in to add communities and floor plans.</span>
+    <a className="link-btn" href="/workspace">Builder login <ArrowUpRight/></a>
+  </div>
 
   return <div className="dashboard">
     <header className="portal-nav">
@@ -173,7 +181,8 @@ export function Dashboard({ demo }: {demo: boolean}) {
     </header>
     <main className="wrap">
       <Alert message={action.error}/>
-      {!community ? <div className="first-run">
+      {!community && demo && builderPrompt}
+      {!community && !demo && <div className="first-run">
         <div>
           <div className="eyebrow">Builder dashboard</div>
           <h1>Your first community</h1>
@@ -181,7 +190,8 @@ export function Dashboard({ demo }: {demo: boolean}) {
           <a href="/demo/workspace" className="link-btn">Explore a sample workspace <ArrowUpRight/></a>
         </div>
         <div className="surface"><CommunityForm path={path} saved={created}/></div>
-      </div> : <>
+      </div>}
+      {community && <>
         <div className="community-bar row spread">
           <div className="row">
             <div className="select">
@@ -192,15 +202,15 @@ export function Dashboard({ demo }: {demo: boolean}) {
                 {data.communities.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select><ChevronDown/>
             </div>
-            <button className="link-btn" onClick={() => open('community')}><Plus/>Community</button>
+            {!demo && <button className="link-btn" onClick={() => open('community')}><Plus/>Community</button>}
           </div>
           {approved.length > 0 && <div className="row">
-            {community.hosted && <button className="btn outline" onClick={() => open('share')}><QrCode/>Create QR</button>}
+            {!demo && community.hosted && <button className="btn outline" onClick={() => open('share')}><QrCode/>Create QR</button>}
             <a className="btn" href={path + '/showroom/' + community.id}>Open showroom <ArrowUpRight/></a>
           </div>}
         </div>
         <nav className="section-tabs" aria-label="Community">
-          {nav.map(item => <button key={item.id} aria-pressed={item.id === tab}
+          {tabs.map(item => <button key={item.id} aria-pressed={item.id === tab}
             onClick={() => { changeTab(item.id); if (item.id === 'leads') void action.run(load) }}>
             <item.icon/><span className="wide-label">{item.text}</span><span className="short-label">{item.short}</span>
             {item.id === 'leads' && unread > 0 && <b>{unread}</b>}
@@ -211,12 +221,14 @@ export function Dashboard({ demo }: {demo: boolean}) {
             <h1>{nav.find(t => t.id === tab)?.text}</h1>
             <p>{community.name} · {community.location}</p>
           </div>
-          {(tab === 'plans' || tab === 'sources') && addButton}
+          {!demo && planTab &&
+            <button className="btn" onClick={() => open('add')}><Plus/>Add plan</button>}
           {tab === 'leads' && <button className="btn outline" disabled={action.busy} onClick={() => action.run(load)}>Refresh</button>}
         </div>
+        {demo && builderPrompt}
         {notice && <div className="notice row" role="status"><CircleCheck/><span className="grow">{notice}</span>
           <button onClick={() => notify('')} aria-label="Dismiss" className="icon"><X/></button></div>}
-        {tab === 'plans' && !plans.length && !catalogs.length &&
+        {!demo && tab === 'plans' && !plans.length && !catalogs.length &&
           <Empty icon={sources.length ? <Clock/> : <Layers/>} title={sources.length ? 'Waiting for previews' : 'Add your first plan'}>
             {sources.length ? <><p>The modeling team will review your submissions.</p>
               <button className="link-btn" onClick={() => changeTab('sources')}>Check submissions <ArrowUpRight/></button></> :
@@ -235,23 +247,23 @@ export function Dashboard({ demo }: {demo: boolean}) {
               </span>
               <div className="row">
                 <button className="link-btn" onClick={() => {
-                  setCurrent(plan); open(plan.status === 'preview' ? 'review' : 'tour')
-                }}><Box/>{plan.status === 'preview' ? 'Review' : 'Preview'}</button>
-                {plan.status === 'approved' && <a className="btn outline" href={'/api' + path + '/plans/' + plan.id + '/download'}>
+                  setCurrent(plan); open(canReview(plan) ? 'review' : 'tour')
+                }}><Box/>{canReview(plan) ? 'Review' : 'Preview'}</button>
+                {!demo && plan.status === 'approved' && <a className="btn outline" href={'/api' + path + '/plans/' + plan.id + '/download'}>
                   <Download/>Download
                 </a>}
               </div>
             </article>)}</div>
             <ModelNotes plans={plans}/>
           </>}
-        {tab === 'plans' && catalogs.map(source =>
+        {!demo && tab === 'plans' && catalogs.map(source =>
           <Designs key={source.id} path={path} source={source} refresh={load} preview={preview} workspace={data}/>)}
         {tab === 'sources' && <Submissions path={path} sources={sources} plans={plans} communityId={community.id}
           workspace={data} refresh={load} finish={text => finish('sources', text)}/>}
         {tab === 'leads' && <>
           <Conversations key={community.id} path={path} conversations={conversations} leads={leads}/>
           {conversations.length > 0 && <h3 className="follow-ups">Follow-up requests · {leads.length}</h3>}
-          {(leads.length > 0 || !conversations.length) && <InboxList leads={leads} path={path} refresh={load}/>}
+          {(leads.length > 0 || !conversations.length) && <InboxList leads={leads} path={path} refresh={demo ? undefined : load}/>}
         </>}
         {tab === 'chat' && <WebsiteChat key={community.id} path={path} community={community} plans={approved}
           refresh={load} model={data.model} settings={() => changeTab('settings')}
@@ -260,14 +272,16 @@ export function Dashboard({ demo }: {demo: boolean}) {
           <CommunityForm key={community.id} path={path} current={community} saved={() => finish('settings', 'Community settings saved.')}/>
         </div>}
 
-        {dialog === 'community' && <Modal title="New community" close={close}><CommunityForm path={path} saved={created}/></Modal>}
-        {dialog === 'add' && <AddPlan path={path + '/communities/' + community.id} finish={finish} close={close} existing={existing}/>}
-        {(dialog === 'review' || dialog === 'conversion') && current &&
-          <Review plan={current} path={path} close={close} startInTour={dialog === 'conversion'}
-            finish={text => finish('plans', text)}/>}
+        {!demo && <>
+          {dialog === 'share' && <Handoff close={close} data={{ ...community, demo, company: data.account.company, plans: approved }}
+            chosen={[]} communityId={community.id}/>}
+          {dialog === 'community' && <Modal title="New community" close={close}><CommunityForm path={path} saved={created}/></Modal>}
+          {dialog === 'add' && <AddPlan path={path + '/communities/' + community.id} finish={finish} close={close} existing={existing}/>}
+          {(dialog === 'review' || dialog === 'conversion') && current &&
+            <Review plan={current} path={path} close={close} startInTour={dialog === 'conversion'}
+              finish={text => finish('plans', text)}/>}
+        </>}
         {dialog === 'tour' && current && <Tour current={current} base={'/api' + path} plans={[current]} close={close}/>}
-        {dialog === 'share' && <Handoff close={close} data={{ ...community, demo, company: data.account.company, plans: approved }}
-          chosen={[]} communityId={community.id}/>}
       </>}
     </main>
   </div>
