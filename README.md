@@ -15,7 +15,7 @@ npm run build
 npm start
 ```
 
-Open port 4317 in a browser. For QR codes, visit the site from an origin the buyer's phone can reach. The QR code encodes that origin and a random shortlist token. Anyone with the link can see the selected homes and ask questions while hosting is active.
+Open `http://127.0.0.1:4317` locally. The standalone HTTP server listens on loopback. For other devices, use the Vercel deployment or put an HTTPS reverse proxy on the same host and set `PLANSTEAD_SECURE=1`. Open that HTTPS address before generating QR codes. The QR code encodes that origin and a random shortlist token. Anyone with the link can see the selected homes and ask questions while hosting is active.
 
 Set `PLANSTEAD_LIVE_TESTS=1` when running `npm test` to exercise Aspen Ridge against the current Pulte website. This also checks both floors, concurrent conversion, private assets and the approved download.
 
