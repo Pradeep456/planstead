@@ -1,17 +1,19 @@
 import { useState } from 'react'
 import { ArrowUpRight, Box, Expand, LoaderCircle, RefreshCw } from 'lucide-react'
-import type { Design, Source } from '../shared.ts'
+import type { Design, Source, Workspace } from '../shared.ts'
+import { Vision } from './Vision'
 import { api, useAction } from './api'
 import { Alert, Modal } from './ui'
 
 type CatalogProps = {
   path: string
   source: Source
+  workspace: Workspace
   refresh: () => Promise<unknown>
   preview: (id: string) => Promise<void>
 }
 
-function DesignCard({ design, path, source, refresh, preview }: CatalogProps & { design: Design }) {
+function DesignCard({ design, path, source, refresh, preview, workspace }: CatalogProps & { design: Design }) {
   const [floor, setFloor] = useState(1)
   const [expanded, setExpanded] = useState(false)
   const { busy, run, error } = useAction()
@@ -24,12 +26,13 @@ function DesignCard({ design, path, source, refresh, preview }: CatalogProps & {
   const origin = <a className="link-btn" href={design.url + '#InteractiveFloorPlan'} target="_blank" rel="noreferrer">
     Source <ArrowUpRight/>
   </a>
+  async function openModel() {
+    const id = design.planId || (await api<{ id: string }>(endpoint + '/convert', {})).id
+    await preview(id)
+    setExpanded(false)
+  }
   const action = design.convertible || design.planId ?
-    <button className="btn" disabled={busy} onClick={() => run(async () => {
-      const id = design.planId || (await api<{ id: string }>(endpoint + '/convert', {})).id
-      await preview(id)
-      setExpanded(false)
-    })}>
+    <button className="btn" disabled={busy} onClick={() => run(openModel)}>
       {busy ? <><LoaderCircle className="spinner"/>Opening 3D…</> :
         <><Box/>{design.planId ? 'Open 3D tour' : 'Convert to 3D'}</>}
     </button> : null
@@ -41,6 +44,8 @@ function DesignCard({ design, path, source, refresh, preview }: CatalogProps & {
       <div className="row spread"><h3>{design.name}</h3>{origin}</div>
       <div className="summary"><span>{design.area} sq ft</span><span>{design.beds} bed</span><span>{design.baths} bath</span></div>
       {design.hasDrawings && switcher}
+      {design.hasDrawings && <Vision path={path} design={design} source={source} workspace={workspace}
+        refresh={refresh} convert={design.convertible && !design.planId ? openModel : undefined}/>}
       {action || (design.hasDrawings ?
         <button className="btn outline" onClick={() => setExpanded(true)}>View drawings</button> :
         <button className="btn outline" disabled={busy} onClick={() => run(async () => {

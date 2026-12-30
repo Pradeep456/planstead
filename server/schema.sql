@@ -102,3 +102,54 @@ CREATE TABLE IF NOT EXISTS usage (
   answers INTEGER NOT NULL,
   PRIMARY KEY(community_id, month)
 ) STRICT;
+
+-- A target is one immutable PDF or one pair of drawing sheets. A new
+-- fingerprint invalidates both the extraction and the editor's approval.
+CREATE TABLE IF NOT EXISTS plan_reviews (
+  target TEXT PRIMARY KEY,
+  source_id TEXT NOT NULL REFERENCES sources ON DELETE CASCADE,
+  fingerprint TEXT NOT NULL,
+  model TEXT NOT NULL,
+  analysis TEXT NOT NULL,
+  notes TEXT NOT NULL DEFAULT '{}',
+  revision INTEGER NOT NULL DEFAULT 1
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS widgets (
+  token TEXT PRIMARY KEY REFERENCES shortlists ON DELETE CASCADE,
+  community_id TEXT NOT NULL REFERENCES communities ON DELETE CASCADE,
+  origin TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS active_widget ON widgets(community_id) WHERE active=1;
+
+-- A website can advertise a whole catalog. Save the homes the buyer actually
+-- selected for follow-up separately from the plans available on that site.
+CREATE TABLE IF NOT EXISTS lead_plans (
+  lead_id TEXT NOT NULL REFERENCES leads ON DELETE CASCADE,
+  plan_id TEXT NOT NULL REFERENCES plans ON DELETE CASCADE,
+  PRIMARY KEY(lead_id,plan_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS conversations (
+  id TEXT PRIMARY KEY,
+  token TEXT NOT NULL REFERENCES shortlists ON DELETE CASCADE,
+  visitor_hash TEXT NOT NULL,
+  channel TEXT NOT NULL CHECK(channel IN ('Website','Buyer link','Showroom')),
+  lead_id TEXT REFERENCES leads ON DELETE SET NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS conversation_share ON conversations(token);
+
+CREATE TABLE IF NOT EXISTS turns (
+  conversation_id TEXT NOT NULL REFERENCES conversations ON DELETE CASCADE,
+  id TEXT NOT NULL,
+  plan_id TEXT NOT NULL REFERENCES plans ON DELETE CASCADE,
+  plan_name TEXT NOT NULL,
+  question TEXT NOT NULL,
+  answer TEXT NOT NULL,
+  source TEXT,
+  engine TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(conversation_id, id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS conversation_history ON turns(conversation_id,created_at);

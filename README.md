@@ -21,7 +21,17 @@ Set `PLANSTEAD_LIVE_TESTS=1` when running `npm test` to exercise Aspen Ridge aga
 - Open `/demo/workspace` in the original showroom browser and choose **Buyer inbox** to see the request. Sample accounts are temporary and have separate sessions.
 - Open `/signup` to create a builder account. Add a community, set the sales contact and choose whether to enable hosting. Upload the original sample brochure to preview all seven previously modeled layouts. Review and approve each one to enable the offline HTML download and showroom. The downloaded tour works directly in a WebGL browser. QR sharing, inquiries and Q&A use the server.
 - To try the URL workflow, create **Aspen Ridge** in Lyon Township, MI. Choose **Add plan → Project URL**, paste [the community URL](https://www.pulte.com/homes/michigan/detroit/lyon-township/aspen-ridge-211406) and choose **Find floor plans**. Check both drawings on each card. Select **Convert to 3D** on Newberry, switch floors, then choose **Review → Approve → Download**. The HTML runs offline with WebGL 2.
-- Use **Hosting & FAQs** to manage answers and hosting. Turning off hosting suspends existing links. Answers use local matching against the approved FAQs and plan details. The buyer can send an unanswered question to the assigned sales contact through the inbox. Pricing is illustrative and billing is simulated.
+- Use **Hosting & FAQs** to manage answers and hosting. Turning off hosting suspends buyer links and website chat. Pricing is illustrative and billing is simulated.
+
+## Review drawings and try buyer chat
+
+Supply `GEMINI_API_KEY` to the server through your process environment before starting Planstead. The key stays on the server. Without a key, plan and FAQ matching still works, and existing drawing reviews remain accessible.
+
+1. On a design card choose **Read drawings with Gemini**, or choose **Read PDF with Gemini** under **Submissions**. This sends the selected sheets or PDF to Gemini. Compare each draft with its original, including measurements, openings and optional features.
+2. Add verified rooms or layout descriptions to **Builder notes**. Edit them before approving. For a PDF with multiple layouts, choose the exact plan under **Save notes for** to make its notes available to chat. The modeling team can read submission notes with the studio command below. For a calibrated design, **Approve & convert to 3D** opens the model for review. Calibration controls the geometry. Approving notes and approving the tour are separate steps.
+3. Enable hosting, approve a tour and open **Website chat**. Enter the builder website URL, choose the plans and select **Create embed code**. Try the preview, then paste the script once before the closing `</body>` on the website. The launcher checks the exact origin, including the subdomain and port. Use HTTPS for the builder site and Planstead. Local testing also supports HTTP on localhost or 127.0.0.1. Changing the site or plan list requires replacing the script. **Disable website chat** retires it and preserves past conversations.
+4. Try a room question, a follow-up and a lot availability question. Gemini receives the question, the last six exchanges and approved facts for the selected plans and community. It selects facts for a cited response. If the service fails, Planstead uses local matching. Buyers can send unresolved questions to sales and share their details with consent.
+5. Open **Buyer inbox** to read the conversation and follow-up request. This includes messages sent from the widget preview. The chat session is scoped to the browser tab. **New chat** starts a separate conversation. Sharing a buyer link shares the selected plans and keeps the visitor's messages private.
 
 ## Storage and configuration
 
@@ -33,6 +43,8 @@ A new installation creates an empty SQLite database at `~/.local/share/planstead
 | `PLANSTEAD_DATA` | Directory for this installation's database and model storage. Use the same setting for the server and studio commands. |
 | `PLANSTEAD_SECURE` | Set to `1` for secure cookies behind HTTPS. |
 | `PLANSTEAD_EMBED_ORIGIN` | Optional trusted HTTPS parent origin for an embedded preview. Enables secure, partitioned session cookies. Leave unset for standalone use. |
+| `GEMINI_API_KEY` | Server credential for vision and conversational answers. |
+| `PLANSTEAD_GEMINI_MODEL` | Optional model ID, default `gemini-3.5-flash-lite`. The model must support images, PDFs and structured JSON output. |
 
 ## Prepare a new layout
 
@@ -44,6 +56,7 @@ Use the local studio commands on the server. Replace uppercase placeholders with
 
 ```sh
 npm run studio -- pending
+npm run studio -- notes SOURCE_ID
 npm run studio -- export SOURCE_ID original.pdf
 npm run studio -- stage SOURCE_ID MODEL_DIRECTORY
 ```

@@ -15,12 +15,12 @@ import type { Home } from '../server/model/types.ts'
 import { Store, root } from '../server/store.ts'
 import { stage } from '../server/files.ts'
 import { discoverLinks, projectUrl, publicAddress } from '../server/intake.ts'
-import type { Workspace } from '../shared.ts'
+import type { PlanReading, Workspace } from '../shared.ts'
 
 async function fixture(t: TestContext) {
   // Mirror the hidden parent of the default ~/.local/share/planstead directory.
   const dir = mkdtempSync(join(tmpdir(), '.planstead-test-'))
-  const store = new Store(dir)
+  const store = new Store(dir, null)
   const server = createApp(store).listen(0, '127.0.0.1')
   await once(server, 'listening')
   const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
@@ -144,6 +144,8 @@ test('individual sample sessions, scoped links, after-hours answers and private 
   const pair = '/s/' + (await sample(url, { ids: [flat6.id, flat5.id] }, 201)).token
   const comparison = await buyer(pair + '/ask', { id: flat5.id, question: 'What do I get for 112 extra sq ft?' })
   assert.match(comparison.text, /112.*1,568.*82.*30.*Bedroom 3/)
+  assert.equal((await buyer(pair + '/ask', { id: flat5.id, question: 'How much bigger is Flat 6?' })).text, comparison.text)
+  assert.equal((await buyer(pair + '/ask', { id: flat5.id, question: 'Does my contract cover the kitchen fittings?' })).engine, 'sales')
   assert.match((await buyer(pair + '/ask', { id: flat6.id, question: 'Is the kitchen included?' })).source, /29/)
   assert.equal((await buyer(link + '/ask', { id: a.id, question: 'What is the price?' })).source, null)
   await buyer(link + '/ask', { id: c.id, question: 'Which way does it face?' }, 404)
@@ -272,6 +274,220 @@ test('a retry recovers private sheets and never enables 3D based on the design n
   await other(path + '/convert', {}, 404)
   await browser()(path + '/convert', {}, 401)
   assert.deepEqual((await other('/workspace')).sources, [])
+})
+
+const session = () => ({ visitor: randomUUID(), conversationId: randomUUID() })
+const reading: PlanReading = {
+  summary: 'Private raw draft',
+  levels: [{ name: 'First floor', reference: 'Page 1', rooms: [{ label: 'Den', value: '10 by 12 ft' }],
+    layout: 'Check the hall.', openings: 'Possible windows to the north.' }],
+  checks: ['Private uncertainty']
+}
+
+test('PDF drafts require review, exact plan assignment, approval and the source community', async t => {
+  const { store, browser, dir } = await fixture(t)
+  const owner = browser(), other = browser(), buyer = browser()
+  await owner('/signup', account(), 201)
+  await other('/signup', account(), 201)
+  const { id } = await owner('/communities', community, 201)
+  const rootPath = '/communities/' + id
+  const pdf = Buffer.from('%PDF-1.7\n%test\n%%EOF')
+  const source = await owner(rootPath + '/sources', pdf, 201)
+  const review = '/vision/' + source.id
+  await owner(review, {}, 503)
+  const prompts: string[] = []
+  const verified = 'The private den has two north-facing windows.'
+  let reads = 0
+  store.gemini = {
+    model: 'test-reader',
+    async generate({ files, text }) {
+      if (files.length) {
+        reads++
+        assert.equal(files[0].mimeType, 'application/pdf')
+        assert.deepEqual(Buffer.from(files[0].bytes), pdf)
+        return reading
+      }
+      prompts.push(text)
+      const index = JSON.parse(text).facts.findIndex((f: {text: string}) => f.text === verified)
+      return { facts: index >= 0 ? [index] : [] }
+    }
+  }
+  await other(review, {}, 404)
+  await buyer(review, {}, 401)
+  const draft = await owner(review, {})
+  assert.deepEqual(draft.analysis, reading)
+  assert.deepEqual((await owner(review, {})).notes, {})
+  assert.equal(reads, 1)
+  for (const image of ['plan.webp','doll.webp']) {
+    writeFileSync(join(dir, image), readFileSync(join(root, 'public/images/heights-22.webp')))
+  }
+  writeFileSync(join(dir, 'tour.html'), '<html><body>Tour</body></html>')
+  function stagePlan(name: string) {
+    writeFileSync(join(dir, 'plan.json'), JSON.stringify({ name, sqft: 2050, beds: 3, baths: 2 }))
+    return stage(store, source.id, dir)
+  }
+  const plan = stagePlan('The Ash'), sibling = stagePlan('The Oak')
+  const edit = { notes: verified, scope: plan, revision: draft.revision }
+  await other(review, edit, 404, 'PUT')
+  await owner(review, { ...edit, scope: randomUUID() }, 404, 'PUT')
+  const approved = await owner(review, edit, 200, 'PUT')
+  await owner(review, edit, 409, 'PUT')
+  await owner(rootPath + '/share', { ids: [plan] }, 404)
+  for (const id of [plan, sibling]) await owner('/plans/' + id + '/review', { decision: 'approved' })
+  const key = (await owner(rootPath + '/share', { ids: [plan, sibling] }, 201)).token
+  const link = '/s/' + key
+  const question = 'What can you tell me about the den?'
+  const ask = (key: string, id: string) => buyer('/s/' + key + '/ask', { id, question })
+  assert.doesNotMatch(JSON.stringify(await buyer(link)), /draft|uncertainty|north-facing/)
+  assert.equal((await ask(key, sibling)).source, null)
+  assert.ok(!prompts[0].includes(verified))
+  const reply = await ask(key, plan)
+  assert.equal(reply.engine, 'gemini')
+  assert.equal(reply.text, verified)
+  assert.match(reply.source, /approved drawing notes/)
+  const next = (await owner('/communities', { ...community, name: 'Other' }, 201)).id
+  await owner('/communities/' + next + '/plans', { id: plan })
+  const reused = await owner('/communities/' + next + '/share', { ids: [plan] }, 201)
+  assert.equal((await ask(reused.token, plan)).source, null)
+  await owner(review, { ...edit, notes: '', revision: approved.revision }, 200, 'PUT')
+  assert.equal((await ask(key, plan)).source, null)
+  assert.ok(prompts.every(text => !/Private raw|uncertainty/.test(text)))
+})
+
+test('changed drawings invalidate prior reviews and a failed read is retryable', async t => {
+  const { store, browser } = await fixture(t)
+  const owner = browser()
+  const builder = await owner('/signup', account(), 201)
+  const { id } = await owner('/communities', community, 201)
+  const save = (version: string) => saveSource(store, builder.id, id, {
+    file: null, links: [], title: aspen,
+    designs: [{ listing: newberry, sheets: [Buffer.from(version), Buffer.from('upstairs')] }]
+  })
+  save('v1')
+  const review = '/vision/' + (await owner('/workspace')).sources[0].designs[0].id
+  const seen: string[] = []
+  store.gemini = {
+    model: 'test-reader',
+    async generate({ files }) {
+      assert.equal(files.length, 2)
+      seen.push(Buffer.from(files[0].bytes).toString())
+      if (seen.length === 1) return { levels: [] }
+      const references = seen.length === 2 ? ['Drawing 2', 'Drawing 1'] : ['Drawing 1', 'Drawing 2']
+      return { ...reading, levels: references.map(reference => ({ ...reading.levels[0], reference })) }
+    }
+  }
+  await owner(review, {}, 422)
+  await owner(review, {}, 422)
+  const draft = await owner(review, {})
+  await owner(review, { revision: draft.revision, notes: 'Entry', scope: 'submission' }, 200, 'PUT')
+  save('v1')
+  assert.equal((await owner(review, {})).notes.submission, 'Entry')
+  save('v2')
+  assert.deepEqual((await owner(review, {})).notes, {})
+  assert.deepEqual(seen, ['v1','v1','v1','v2'])
+})
+
+test('widget scopes framing, messages, consent and advisor handoff to the right visitor and community', async t => {
+  const { browser, store, origin } = await fixture(t)
+  const owner = browser('/api/demo'), other = browser('/api/demo'), buyer = browser()
+  const { plans, communities } = await owner('/start', {}) as Workspace
+  const second = await other('/start', {}) as Workspace
+  const c = communities[0], id = plans[0].id
+  const route = '/communities/' + c.id
+  const install = { origin: 'https://www.builder.example/homes', ids: [id, plans[2].id] }
+  await other(route + '/widget', install, 404, 'PUT')
+  await owner(route + '/widget', { ...install, origin: 'javascript:alert(0)' }, 400, 'PUT')
+  await owner(route + '/widget', { ...install, origin: 'https://*.example' }, 400, 'PUT')
+  await owner(route + '/widget', { ...install, ids: [second.plans[0].id] }, 404, 'PUT')
+  const widget = await owner(route + '/widget', install, 200, 'PUT')
+  assert.equal((await owner(route + '/widget', install, 200, 'PUT')).token, widget.token)
+  const frame = await fetch(origin + '/widget/' + widget.token)
+  assert.match(frame.headers.get('content-security-policy')!, /frame-ancestors 'self'.*https:\/\/www.builder.example/)
+  const dashboard = await fetch(origin + '/workspace')
+  assert.doesNotMatch(dashboard.headers.get('content-security-policy')!, /www.builder.example/)
+  const launcher = origin + '/widget.js?site=' + widget.token
+  const script = await (await fetch(launcher)).text()
+  assert.match(script, /location.origin === "https:\/\/www.builder.example"/)
+  assert.doesNotMatch(script, /GEMINI_API_KEY|x-goog-api-key/)
+  const path = '/s/' + widget.token
+  const otherPath = '/s/' + (await owner(route + '/share', { ids: [id] }, 201)).token
+  await owner(route, { ...c, advisor: 'Jamie' }, 200, 'PUT')
+  assert.equal((await buyer(path)).advisor, 'Jamie')
+  assert.equal((await buyer(otherPath)).advisor, c.advisor)
+  const visit = session()
+  const first = { id, question: 'How large is the living room?', session: visit, turnId: randomUUID() }
+  const prompts: string[] = []
+  store.gemini = {
+    model: 'test-chat',
+    async generate({ text, files }) {
+      prompts.push(text)
+      assert.deepEqual(files, [])
+      const facts: {text:string}[] = JSON.parse(text).facts
+      const index = facts.findIndex(item => item.text.startsWith('Living Room measures'))
+      return { facts: [index] }
+    }
+  }
+  await buyer(path + '/ask', { ...first, id: plans[1].id }, 404)
+  await buyer(path + '/ask', { ...first, question: 'x'.repeat(501) }, 400)
+  const reply = await buyer(path + '/ask', first)
+  assert.match(reply.text, /Living Room measures/)
+  assert.equal(reply.engine, 'gemini')
+  assert.ok(!prompts[0].includes(plans[1].name))
+  assert.deepEqual(await buyer(path + '/ask', first), reply)
+  assert.equal(prompts.length, 1)
+  const stranger = { ...visit, visitor: randomUUID() }
+  await buyer(path + '/history', stranger, 404)
+  await buyer(path + '/ask', { ...first, session: stranger }, 404)
+  await buyer(otherPath + '/history', visit, 404)
+  const ask = (question: string) => buyer(path + '/ask', { ...first, turnId: randomUUID(), question })
+  await ask('And that room again?')
+  assert.equal(JSON.parse(prompts[1]).recent[0].question, first.question)
+  assert.equal((await ask('Can you quote the price of lot 3?')).engine, 'sales')
+  assert.equal(prompts.length, 2)
+  store.gemini.generate = async () => { throw new Error('Offline') }
+  assert.equal((await ask('How large is the living room?')).engine, 'local')
+  store.gemini.generate = async () => ({ facts: [100000] })
+  assert.equal((await ask('Invent an answer')).source, null)
+  const lead = { name: 'Test', email: 'guest@example.test', message: 'Can we visit?', consent: true, session: visit, planId: id }
+  await buyer(path + '/contact', { ...lead, planId: plans[1].id }, 404)
+  await buyer(path + '/contact', { ...lead, session: stranger }, 404)
+  await buyer(path + '/contact', { ...lead, consent: false }, 400)
+  await buyer(path + '/contact', lead, 201)
+  await buyer(path + '/contact', lead, 201)
+  await buyer(path + '/contact', { ...lead, email: 'other@example.test' }, 409)
+  const { conversations, leads, communities: updated } = await owner('/workspace') as Workspace
+  assert.equal(conversations[0].channel, 'Website')
+  assert.equal(conversations[0].advisor, 'Jamie')
+  assert.equal(leads[0].advisor, 'Jamie')
+  assert.deepEqual(leads[0].plans, [plans[0].name])
+  assert.equal(conversations[0].lastQuestion, 'Invent an answer')
+  assert.equal(conversations[0].count, 5)
+  assert.equal(conversations[0].unanswered, 2)
+  assert.equal(conversations[0].leadId, leads[0].id)
+  assert.equal(updated[0].answered, 3)
+  assert.equal(leads.length, 1)
+  assert.deepEqual((await other('/workspace')).conversations, [])
+  const detail = '/conversations/' + visit.conversationId
+  await other(detail, undefined, 404)
+  await buyer(detail, undefined, 401)
+  const history = await buyer(path + '/history', visit)
+  assert.deepEqual(history, await owner(detail))
+  assert.ok(!JSON.stringify(history).includes(lead.email))
+  assert.ok(!JSON.stringify(await buyer(path)).includes(visit.conversationId))
+  assert.deepEqual(await buyer(path + '/history', session()), [])
+  await owner(route, { ...c, hosted: false }, 200, 'PUT')
+  await buyer(path + '/history', visit, 404)
+  await buyer(path + '/ask', first, 404)
+  await buyer(path + '/contact', lead, 404)
+  assert.equal(await (await fetch(launcher)).text(), '')
+  await owner(route, c, 200, 'PUT')
+  const replacement = await owner(route + '/widget', { ...install, ids: [plans[1].id] }, 200, 'PUT')
+  assert.notEqual(replacement.token, widget.token)
+  await buyer(path, undefined, 404)
+  await owner(route + '/widget', undefined, 200, 'DELETE')
+  await buyer('/s/' + replacement.token, undefined, 404)
+  assert.deepEqual(await owner(detail), history)
+  assert.equal((await buyer(otherPath)).plans[0].id, id)
 })
 
 // Opt in to the live builder site so offline test runs don't depend on third-party content.

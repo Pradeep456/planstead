@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { sampleName } from '../shared.ts'
 import { profileFor } from './model/profiles.ts'
-import type { Account, BuilderPlan, Community, Lead, PlanInfo, SalesCollection, Source, Workspace } from '../shared.ts'
+import { configuredGemini, type Gemini } from './gemini.ts'
+import type { Account, BuilderPlan, Community, Conversation, Lead, PlanInfo, SalesCollection, Source, Widget, Workspace } from '../shared.ts'
 
 export const root = dirname(dirname(fileURLToPath(import.meta.url)))
 export const dataDir = resolve(process.env.PLANSTEAD_DATA || join(homedir(), '.local/share/planstead'))
@@ -40,8 +41,10 @@ type StoredPlan = Pick<BuilderPlan, 'id' | 'status' | 'feedback' | 'sourceId'> &
 export class Store {
   db: DatabaseSync
   dir: string
+  gemini: Gemini | null
 
-  constructor(directory = dataDir) {
+  constructor(directory = dataDir, gemini = configuredGemini()) {
+    this.gemini = gemini
     this.dir = directory
     mkdirSync(directory, { recursive: true, mode: 0o700 })
     this.db = new DatabaseSync(join(directory, 'planstead.sqlite'))
@@ -107,6 +110,17 @@ export class Store {
        WHERE account_id=? AND id=?`, owner, id))
   }
 
+  // Notes on a multi-plan brochure must be assigned to one layout. Drawing
+  // notes follow the exact pair of sheets linked by the converter.
+  drawingNotes(community: string, plan: string) {
+    const review = this.get<{ notes: string; kind: string }>(
+      `SELECT r.notes,s.kind FROM plans p JOIN sources s ON s.id=p.source_id
+       LEFT JOIN floor_designs d ON d.plan_id=p.id AND d.source_id=s.id
+       JOIN plan_reviews r ON r.target=coalesce(d.id,s.id) AND r.source_id=s.id
+       WHERE p.id=? AND s.community_id=?`, plan, community)
+    if (review) return JSON.parse(review.notes)[review.kind === 'pdf' ? plan : 'submission'] as string | undefined
+  }
+
   insertPlan(owner: string, community: string, source: string | null, asset: string, info: PlanInfo) {
     const id = randomUUID()
     this.run('INSERT INTO plans(id,account_id,source_id,asset,info,status) VALUES(?,?,?,?,?,?)',
@@ -170,11 +184,32 @@ export class Store {
       }))
     const leads = this.all<Omit<Lead, 'plans'> & { ids: string }>(
       `SELECT l.id,l.name,l.email,l.phone,l.message,l.status,l.created_at AS createdAt,
-              s.advisor,s.community_id AS communityId,s.plan_ids AS ids
+              s.advisor,s.community_id AS communityId,
+              coalesce((SELECT json_group_array(plan_id) FROM lead_plans
+                        WHERE lead_id=l.id HAVING count(*)>0),s.plan_ids) AS ids
        FROM leads l JOIN shortlists s ON s.token=l.token JOIN communities c ON c.id=s.community_id
        WHERE c.account_id=? ORDER BY l.created_at DESC`, owner).map(({ ids, ...lead }) => ({
         ...lead, plans: (JSON.parse(ids) as string[]).map(id => plans.find(p => p.id === id)?.name || 'Plan')
       }))
-    return { account, communities, plans, sources, leads }
+    const reviews = this.all<{id: string; active: number}>(
+      `SELECT r.target AS id, r.notes<>'{}' AS active FROM plan_reviews r
+       JOIN sources s ON s.id=r.source_id WHERE s.account_id=?`, owner)
+      .map(row => ({ id: row.id, approved: Boolean(row.active) }))
+    for (const plan of plans) {
+      const source = sources.find(s => s.id === plan.sourceId)
+      if (source) plan.drawingNotes = this.drawingNotes(source.communityId, plan.id)
+    }
+    const conversations = this.all<Conversation>(
+      `SELECT v.id,s.community_id AS communityId,s.advisor,v.channel,v.lead_id AS leadId,
+              t.question AS lastQuestion,t.plan_name AS plan,t.created_at AS lastAt,
+              count(*) AS count,sum(t.source IS NULL) AS unanswered
+       FROM conversations v JOIN shortlists s ON s.token=v.token
+       JOIN communities c ON c.id=s.community_id JOIN turns t ON t.conversation_id=v.id
+       WHERE c.account_id=? GROUP BY v.id ORDER BY max(t.rowid) DESC`, owner)
+    const widgets = this.all<Omit<Widget,'ids'> & { ids: string }>(
+      `SELECT w.token,w.community_id AS communityId,w.origin,s.plan_ids AS ids
+       FROM widgets w JOIN shortlists s ON s.token=w.token JOIN communities c ON c.id=w.community_id
+       WHERE c.account_id=? AND w.active=1`, owner).map(row => ({ ...row, ids: JSON.parse(row.ids) }))
+    return { account, communities, plans, sources, leads, reviews, model: this.gemini?.model ?? null, conversations, widgets }
   }
 }

@@ -5,8 +5,9 @@ import {
 } from 'lucide-react'
 import { areaComparison, type Collection, type Plan } from '../shared.ts'
 import { api, rootFor, useAction, useSalesFloor } from './api'
-import { Contact, Handoff, Questions, ShareLink } from './Handoff'
-import { Brand, formatArea, Modal, ModelNotes, PlanSelect, Summary, Tour, Wait } from './ui'
+import { Contact, Handoff, ShareLink } from './Handoff'
+import { Questions } from './Chat'
+import { Alert, Brand, formatArea, Modal, ModelNotes, PlanSelect, Summary, Tour, Wait } from './ui'
 
 type Selection = { data: Collection; path: string; community?: { id: string; hosted: boolean } }
 
@@ -56,13 +57,26 @@ function Compare({ plans, base, start, close, walk }: {
 type Panel = 'tour' | 'details' | 'compare' | 'share' | 'ask' | 'contact'
 
 function Showroom({ data, path, community }: Selection) {
-  const page = new URLSearchParams(location.search).get('tour')
-  const first = data.plans.find(p => p.page && String(p.page) === page)
+  const params = new URLSearchParams(location.search)
+  const first = data.plans.find(p => p.id === params.get('plan') || p.page && String(p.page) === params.get('tour'))
   const [active, setActive] = useState<Plan>(first || data.plans[0])
   const [panel, setPanel] = useState<Panel | null>(first ? 'tour' : null)
   const [message, setMessage] = useState('')
   const [favorites, setFavorites] = useState<string[]>([])
   const buyer = !community
+  const chat = useAction()
+  const [chatPath, setChatPath] = useState(buyer ? path : '')
+  const chatPlans = data.plans.slice(0, 12)
+  function openChat() {
+    void chat.run(async () => {
+      if (community && !chatPath) {
+        const share = await api<{token: string}>(path + '/communities/' + community.id + '/share',
+          { ids: chatPlans.map(p => p.id) })
+        setChatPath('/s/' + share.token)
+      }
+      setPanel('ask')
+    })
+  }
   const back = rootFor(data.demo) + '/workspace?c=' + community?.id
   const base = '/api' + path
   const close = () => setPanel(null)
@@ -105,10 +119,12 @@ function Showroom({ data, path, community }: Selection) {
         </div>
         <div className="row actions">
           {data.plans.length > 1 && <button className="btn outline" onClick={() => setPanel('compare')}><Columns2/>Compare</button>}
-          {buyer ? <button className="btn" onClick={() => setPanel('ask')}><MessageCircle/>Ask a question</button> :
-            community.hosted ? share : <a className="btn" href={back + '&tab=settings'}>Enable sharing</a>}
+          {(buyer || community.hosted) && <button className={buyer ? 'btn' : 'btn outline'} disabled={chat.busy}
+            onClick={openChat}><MessageCircle/>Ask a question</button>}
+          {community && (community.hosted ? share : <a className="btn" href={back + '&tab=settings'}>Enable sharing</a>)}
         </div>
       </div>
+      <Alert message={chat.error}/>
       <div className={'plan-grid ' + (data.plans.length === 1 ? 'one-home' : '')}>
         {data.plans.map(plan => <article key={plan.id} className="plan-card">
           <div className="cover">
@@ -146,7 +162,8 @@ function Showroom({ data, path, community }: Selection) {
     {panel === 'share' && (community ?
       <Handoff data={data} communityId={community.id} chosen={favorites} close={close}/> :
       <Modal title="Share your homes" close={close}><ShareLink url={location.origin + location.pathname} demo={data.demo}/></Modal>)}
-    {panel === 'ask' && <Questions path={path} data={data} selected={active} close={close} contact={contact}/>}
+    {panel === 'ask' && <Questions path={chatPath} data={{...data, plans: chatPlans}} showroom={!buyer}
+      selected={chatPlans.includes(active) ? active : chatPlans[0]} close={close}/>}
     {panel === 'contact' && <Contact path={path} data={data} message={message} close={close}/>}
   </div>
 }

@@ -110,7 +110,7 @@ function Process() {
         <h2>From the first visit to<br/><em>an evening at home.</em></h2>
         <div className="step">
           <FileUp/><div><h3>Send us your floor plans</h3>
-            <p>Upload a PDF or share a community page. Our team prepares a model for each distinct layout.</p></div>
+            <p>Upload a PDF or share a community page. Check the rooms and dimensions Gemini reads from each drawing.</p></div>
         </div>
         <div className="step">
           <Box/><div><h3>Review the tour</h3>
@@ -118,7 +118,7 @@ function Process() {
         </div>
         <div className="step">
           <QrCode/><div><h3>Send buyers home with their picks</h3>
-            <p>One scan opens a personal shortlist. Families can compare rooms, ask questions after hours and request a visit with their salesperson.</p></div>
+            <p>One scan opens a personal shortlist. Buyers can ask questions after hours from their saved plans or your website and request a visit.</p></div>
         </div>
         <a className="link-btn" href="/demo/workspace">Try the builder dashboard <ArrowUpRight/></a>
       </div>
@@ -150,7 +150,7 @@ function Pricing({ signedIn }: { signedIn: boolean }) {
       <ul>
         <li><Check/>Personalized links and QR codes</li>
         <li><Check/>Side-by-side comparisons</li>
-        <li><Check/>{monthlyQuestions} answers each month</li>
+        <li><Check/>Website chat with {monthlyQuestions} answers each month</li>
         <li><Check/>Buyer inbox and visit requests</li>
       </ul>
     </div>

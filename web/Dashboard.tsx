@@ -1,14 +1,16 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
   ArrowUpRight, Box, Building2, ChevronDown, CircleCheck, Clock, Download, FileText,
-  FolderOpen, Inbox, Layers, LogOut, Mail, Phone, Plus, QrCode, Settings2, X
+  FolderOpen, Inbox, Layers, LogOut, Mail, MessageCircle, Phone, Plus, QrCode, Settings2, X
 } from 'lucide-react'
-import { leadStatuses, type BuilderPlan, type Lead, type Source } from '../shared.ts'
+import { leadStatuses, type BuilderPlan, type Lead, type Source, type Workspace } from '../shared.ts'
+import { Vision } from './Vision'
 import { api, rootFor, useAction, useWorkspace } from './api'
 import { Alert, Brand, Modal, ModelNotes, Summary, Tour, Wait } from './ui'
 import { AddPlan, CommunityForm, Review } from './WorkspaceForms'
 import { Handoff } from './Handoff'
 import { Designs } from './Designs'
+import { Conversations, WebsiteChat } from './WebsiteChat'
 
 function Empty({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
   return <div className="empty">
@@ -51,7 +53,8 @@ function InboxList({ leads, path, refresh }: { leads: Lead[]; path: string; refr
   </div>
 }
 
-function Submissions({ path, sources, plans, communityId, finish }: {
+function Submissions({ path, sources, plans, communityId, finish, workspace, refresh }: {
+  workspace: Workspace; refresh: () => Promise<unknown>
   path: string; sources: Source[]; plans: BuilderPlan[]; communityId: string; finish: (text: string) => Promise<void>
 }) {
   const { busy, run, error } = useAction()
@@ -73,6 +76,7 @@ function Submissions({ path, sources, plans, communityId, finish }: {
           </div>
           {source.kind === 'pdf' && <a className="icon" aria-label="Download submitted PDF" href={'/api' + path + '/sources/' + source.id}><Download/></a>}
         </div>
+        {source.kind === 'pdf' && <Vision path={path} workspace={workspace} refresh={refresh} source={source}/>}
         {source.links.map(url => <div className="source-link row" key={url}>
           <a className="grow" target="_blank" rel="noreferrer" href={url}>{url}</a>
           <button className="btn outline" disabled={busy} onClick={() => run(async () => {
@@ -89,6 +93,7 @@ const nav = [
   { id: 'plans', text: 'Floor plans', short: 'Plans', icon: Layers },
   { id: 'sources', text: 'Submissions', short: 'Sources', icon: FolderOpen },
   { id: 'leads', text: 'Buyer inbox', short: 'Inbox', icon: Inbox },
+  { id: 'chat', text: 'Website chat', short: 'Chat', icon: MessageCircle },
   { id: 'settings', text: 'Hosting & FAQs', short: 'Settings', icon: Settings2 }
 ] as const
 type Tab = typeof nav[number]['id']
@@ -111,7 +116,7 @@ export function Dashboard({ demo }: {demo: boolean}) {
   }, [community, path, tab])
   useEffect(() => {
     function update() {
-      if (!dialog && tab !== 'settings') void action.run(load)
+      if (!dialog && tab !== 'settings' && tab !== 'chat') void action.run(load)
     }
     window.addEventListener('focus', update)
     return () => window.removeEventListener('focus', update)
@@ -121,6 +126,7 @@ export function Dashboard({ demo }: {demo: boolean}) {
   const approved = plans.filter(p => p.status === 'approved')
   const existing = data.plans.filter(p => p.status === 'approved' && !plans.includes(p))
   const leads = data.leads.filter(lead => lead.communityId === community?.id)
+  const conversations = data.conversations.filter(thread => thread.communityId === community?.id)
   const unread = leads.filter(lead => lead.status === 'New').length
   const sources = data.sources.filter(source => source.communityId === community?.id)
   const catalogs = sources.filter(source => source.designs.length)
@@ -239,10 +245,17 @@ export function Dashboard({ demo }: {demo: boolean}) {
             <ModelNotes plans={plans}/>
           </>}
         {tab === 'plans' && catalogs.map(source =>
-          <Designs key={source.id} path={path} source={source} refresh={load} preview={preview}/>)}
+          <Designs key={source.id} path={path} source={source} refresh={load} preview={preview} workspace={data}/>)}
         {tab === 'sources' && <Submissions path={path} sources={sources} plans={plans} communityId={community.id}
-          finish={text => finish('sources', text)}/>}
-        {tab === 'leads' && <InboxList leads={leads} path={path} refresh={load}/>}
+          workspace={data} refresh={load} finish={text => finish('sources', text)}/>}
+        {tab === 'leads' && <>
+          <Conversations key={community.id} path={path} conversations={conversations} leads={leads}/>
+          {conversations.length > 0 && <h3 className="follow-ups">Follow-up requests · {leads.length}</h3>}
+          {(leads.length > 0 || !conversations.length) && <InboxList leads={leads} path={path} refresh={load}/>}
+        </>}
+        {tab === 'chat' && <WebsiteChat key={community.id} path={path} community={community} plans={approved}
+          refresh={load} model={data.model} settings={() => changeTab('settings')}
+          widget={data.widgets.find(widget => widget.communityId === community.id)}/>}
         {tab === 'settings' && <div className="surface settings">
           <CommunityForm key={community.id} path={path} current={community} saved={() => finish('settings', 'Community settings saved.')}/>
         </div>}

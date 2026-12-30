@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowUpRight, Check, CheckCircle2, Copy, MessageCircle, QrCode, Send, Share2
+  ArrowUpRight, Check, CheckCircle2, Copy, QrCode, Send, Share2
 } from 'lucide-react'
 import QRCode from 'qrcode'
-import type { Answer, Collection, Plan } from '../shared.ts'
+import type { ChatSession, Collection, Plan } from '../shared.ts'
 import { api, rootFor, useAction } from './api'
-import { Alert, formatArea, Modal, PlanSelect } from './ui'
+import { Alert, formatArea, Modal } from './ui'
 
 export function ShareLink({ url, demo }: { url: string; demo: boolean }) {
   const [qr, setQr] = useState('')
@@ -83,69 +83,23 @@ export function Handoff({ data, communityId, chosen, close }: {
   </Modal>
 }
 
-export function Questions({ data, selected, path, close, contact }: {
-  data: Collection; selected: Plan; path: string; close: () => void; contact: (message: string) => void
-}) {
-  const [active, setActive] = useState(selected.id)
-  const [question, setQuestion] = useState('')
-  const [answer, setAnswer] = useState<(Answer & { question: string })>()
-  const { run, busy, error, clear } = useAction()
-  const plan = data.plans.find(p => p.id === active)!
-  const suggestions = ['How large is this plan?', 'How many bedrooms and bathrooms?']
-  if (data.plans.length === 2) suggestions.push('What’s the difference in area?')
-  if (plan.page) suggestions.splice(1, 1, 'How big is the living room?', 'Is the kitchen included?')
-  if (data.suggestions?.length) suggestions.push(...data.suggestions.slice(0, 3))
-  function ask(query: string) {
-    if (!query.trim()) return
-    void run(async () => {
-      const result = await api<Answer>(path + '/ask', { id: active, question: query })
-      setAnswer({ ...result, question: query })
-      setQuestion('')
-    })
-  }
-  return <Modal title="Ask about a plan" close={close}>
-    <div className="stack">
-      <fieldset disabled={busy}>
-        <PlanSelect plans={data.plans} active={active} label="Ask about" onChange={id => {
-          setActive(id); setAnswer(undefined); setQuestion(''); clear()
-        }}/>
-      </fieldset>
-      {answer && <div className="reply" aria-live="polite">
-        <strong>{answer.question}</strong>
-        <p>{answer.text}</p>
-        {answer.source && <small>{answer.source}</small>}
-      </div>}
-      <div className="pills">
-        {suggestions.map(item => <button key={item} className="suggestion" disabled={busy} onClick={() => ask(item)}>{item}</button>)}
-      </div>
-      <form className="copy-row" onSubmit={event => { event.preventDefault(); ask(question) }}>
-        <input value={question} onChange={e => setQuestion(e.target.value)} maxLength={500}
-          placeholder="What would you like to know?" aria-label="Question"/>
-        <button className="btn" aria-label="Send question" disabled={busy || !question.trim()}><Send/></button>
-      </form>
-      <Alert message={error}/>
-      <button className="link-btn" onClick={() => contact(plan.name + ' — ' + (question || answer?.question || ''))}>
-        <MessageCircle/>Ask {data.advisor}
-      </button>
-    </div>
-  </Modal>
-}
-
-export function Contact({ data, path, message, close }: {
+export function Contact({ data, path, message, close, session, plan }: {
   data: Collection; path: string; message: string; close: () => void
+  session?: ChatSession
+  plan?: Plan
 }) {
   const { run, error, busy } = useAction()
   const [done, setDone] = useState(false)
   return <Modal title={done ? 'Request received' : 'Talk to the sales team'} close={close}>
     {done ? <div className="stack success">
       <CheckCircle2 size={38}/>
-      <p>Your question and selected plans are in the {data.name} inbox for {data.advisor}.</p>
+      <p>Your request is in the {data.name} inbox for {data.advisor}.</p>
       <button className="btn" onClick={close}>Back to your homes</button>
     </div> : <form className="stack" onSubmit={e => {
       e.preventDefault()
       const fields = Object.fromEntries(new FormData(e.currentTarget))
       void run(async () => {
-        await api(path + '/contact', { ...fields, consent: fields.consent === 'on' })
+        await api(path + '/contact', { ...fields, consent: fields.consent === 'on', session, planId: plan?.id })
         setDone(true)
       })
     }}>
@@ -158,7 +112,7 @@ export function Contact({ data, path, message, close }: {
           rows={3} placeholder="Can we visit this weekend?"/>
       </label>
       <label className="check align-start"><input type="checkbox" name="consent" required/>
-        <span>I agree to share these plans and my details with {data.advisor} for follow-up.</span>
+        <span>I agree to share {session ? 'my conversation, ' : ''}{plan ? 'my interest in ' + plan.name : 'these plans'} and my details with {data.advisor} for follow-up.</span>
       </label>
       <Alert message={error}/>
       <button className="btn" disabled={busy}>Send request <Send/></button>

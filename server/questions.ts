@@ -27,18 +27,28 @@ function findFAQ(faqs: FAQ[], question: string) {
   return best
 }
 
+export const handoff: Answer = {
+  text: 'I don’t have a confirmed answer for that. Send this question to the sales team with your plans.',
+  source: null
+}
+
+export function needsSales(question: string) {
+  const pricing = /[$₹€£]|\b(pric\w*|costs?|tax\w*|fees?|financ\w*|rates?|mortgages?|rent\w*|hoa|incentives?|discounts?|offers?|payments?|loans?|afford\w*|deposit\w*|how much(?! (bigger|larger|smaller|space|room|area)))\b/i
+  const sales = /\b(availab\w*|lots?|completion|possession|closing|reserv\w*|book\w*|schedul\w*|move.in|appointments?|contracts?|agreements?|negotiat\w*|warrant\w*)\b/i
+  const advice = /\b(schools?|insurance|zoning|legal|demographics?|crime|investment\w*)\b/i
+  return pricing.test(question) || sales.test(question) || advice.test(question)
+}
+
 // All answers are local to this one community and the plan the buyer selected.
 export function answerFor(plan: Plan, faqs: FAQ[], question: string, shortlist: Plan[]): Answer {
-  const faq = findFAQ(faqs, question)
+  const restricted = needsSales(question)
+  const faq = restricted ? faqs.find(item => item.question.toLowerCase() === question.toLowerCase()) : findFAQ(faqs, question)
   if (faq) return { text: faq.answer, source: 'Community FAQs' }
   const source = plan.page ? 'Source brochure · p. ' + plan.page : plan.name
   const answer = (text: string) => ({ text, source })
-  const fallback = {
-    text: 'I don’t have a confirmed answer for that. Send this question to the sales team with your plans.',
-    source: null
-  }
+  const fallback = handoff
   const text = question.toLowerCase().replace('primary', 'master')
-  if (/\b(price|cost|pricing|available|availability|tax|fee|lot|school|financ\w*|rate|mortgage|rent|completion|possession)\b/.test(text)) return fallback
+  if (restricted) return fallback
   if (/extra|difference|compare|larger|smaller|bigger/.test(text) &&
       /sq|size|area|foot|feet|bigger|larger|smaller/.test(text)) {
     const comparison = areaComparison(shortlist)

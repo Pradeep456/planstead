@@ -1,9 +1,11 @@
 import express, { type ErrorRequestHandler, type RequestHandler } from 'express'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ZodError } from 'zod'
 import { authRoutes } from './auth.ts'
 import { builderRoutes } from './builder.ts'
 import { buyerRoutes } from './buyer.ts'
+import { visionRoutes } from './vision.ts'
 import { frameAncestors } from './embedding.ts'
 import { Problem, root, Store } from './store.ts'
 
@@ -15,11 +17,13 @@ function rateLimit(): RequestHandler {
       visits.clear()
       start = Date.now()
     }
-    const auth = ['/signup', '/login'].includes(req.path)
-    const key = (req.ip || '') + (auth ? ':auth' : ':api')
+    const bucket = ['/signup', '/login'].includes(req.path) ? 'auth' :
+      req.path.endsWith('/ask') || req.path.endsWith('/contact') ? 'chat' :
+        req.path.startsWith('/vision/') && req.method === 'POST' ? 'vision' : 'api'
+    const key = req.ip + ':' + bucket
     const count = (visits.get(key) || 0) + 1
     visits.set(key, count)
-    if (count > (auth ? 20 : 600)) throw new Problem(429, 'Please wait a minute and try again.')
+    if (count > { auth: 20, chat: 40, vision: 16, api: 600 }[bucket]) throw new Problem(429, 'Please wait a minute and try again.')
     next()
   }
 }
@@ -40,18 +44,38 @@ const errors: ErrorRequestHandler = (err, _req, res, next) => {
 export function createApp(store: Store) {
   const app = express()
   app.disable('x-powered-by')
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
+    let parents = frameAncestors
+    const frame = req.path.match(/^\/widget\/([\w-]{32})$/)
+    if (frame) {
+      const widget = activeWidget(frame[1])
+      res.set('Cache-Control', 'private, no-store')
+      if (!widget) return res.status(404).type('text').send('Website chat is unavailable.')
+      parents += ' ' + widget.origin
+    }
     res.set({
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'Content-Security-Policy': [
         "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
         "img-src 'self' data: blob:", "object-src 'none'", "base-uri 'none'", "form-action 'self'",
-        frameAncestors
+        parents
       ].join('; '),
       'X-Robots-Tag': 'noindex, nofollow'
     })
     next()
+  })
+  function activeWidget(key: string) {
+    return store.get<{origin: string}>(
+      `SELECT w.origin FROM widgets w JOIN communities c ON c.id=w.community_id
+       WHERE w.token=? AND w.active=1 AND c.hosted=1`, key)
+  }
+  const launcher = readFileSync(join(root, 'server/widget.js'), 'utf8')
+  app.get('/widget.js', (req, res) => {
+    res.set('Cache-Control', 'private, no-store').type('js')
+    const widget = activeWidget(String(req.query.site || ''))
+    if (!widget) return res.send('')
+    res.send('if (location.origin === ' + JSON.stringify(widget.origin) + ') {\n' + launcher + '\n}')
   })
   const api = express.Router()
   api.use(rateLimit(), (req, res, next) => {
@@ -64,6 +88,7 @@ export function createApp(store: Store) {
   }, express.json({ limit: '100kb' }))
   authRoutes(api, store)
   builderRoutes(api, store)
+  visionRoutes(api, store)
   buyerRoutes(api, store)
   api.use((_req, res) => res.status(404).json({ error: 'Unknown endpoint.' }))
   app.use(['/api/demo', '/api'], api)

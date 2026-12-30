@@ -11,6 +11,19 @@ export type Community = {
 }
 
 export type Detail = { label: string; value: string }
+export type PlanReading = {
+  summary: string
+  levels: { name: string; reference: string; rooms: Detail[]; layout: string; openings: string }[]
+  checks: string[]
+}
+export type Review = {
+  id: string
+  model: string
+  analysis: PlanReading
+  notes: Record<string, string>
+  revision: number
+}
+export type ReviewStatus = { id: string; approved: boolean }
 export type PlanInfo = {
   name: string
   sqft: number
@@ -47,6 +60,7 @@ export function areaComparison(plans: Plan[]) {
 }
 
 export type BuilderPlan = Plan & {
+  drawingNotes?: string
   communityIds: string[]
   sourceId: string | null
   status: 'preview' | 'changes' | 'approved'
@@ -89,12 +103,44 @@ export type Lead = {
   status: typeof leadStatuses[number]
   createdAt: number
 }
+export type ChatSession = { conversationId: string; visitor: string }
+export type Answer = { text: string; source: string | null }
+export type Turn = Answer & {
+  id: string
+  planId: string
+  planName: string
+  question: string
+  engine: 'gemini' | 'local' | 'sales' | 'limit'
+  createdAt: number
+}
+export type Conversation = {
+  id: string
+  communityId: string
+  advisor: string
+  channel: 'Website' | 'Buyer link' | 'Showroom'
+  leadId: string | null
+  lastQuestion: string
+  plan: string
+  lastAt: number
+  count: number
+  unanswered: number
+}
+export type Widget = {
+  token: string
+  communityId: string
+  origin: string
+  ids: string[]
+}
 export type Workspace = {
   account: Account
   communities: Community[]
   plans: BuilderPlan[]
   sources: Source[]
   leads: Lead[]
+  model: string | null
+  reviews: ReviewStatus[]
+  conversations: Conversation[]
+  widgets: Widget[]
 }
 
 export type Collection = {
@@ -107,7 +153,6 @@ export type Collection = {
   plans: Plan[]
 }
 export type SalesCollection = Collection & { id: string; hosted: boolean }
-export type Answer = { text: string; source: string | null }
 export const sampleName = 'Planstead Heights'
 export const monthlyQuestions = 500
 export const maxPdfBytes = 40 * 1024 * 1024

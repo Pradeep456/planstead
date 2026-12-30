@@ -4,6 +4,7 @@ import type { BuilderPlan, Community, FAQ } from '../shared.ts'
 import { maxPdfBytes, monthlyPrice, monthlyQuestions } from '../shared.ts'
 import { Alert, Modal, ModelNotes, Summary, Tour } from './ui'
 import { api, useAction } from './api'
+import { DrawingNotes } from './Vision'
 
 export function CommunityForm({ current, path, saved }: {
   current?: Community; path: string; saved: (id: string) => Promise<void>
@@ -30,8 +31,8 @@ export function CommunityForm({ current, path, saved }: {
     <div className="option-box">
       <label className="check"><input type="checkbox" checked={hosted} onChange={e => setHosted(e.target.checked)}/>
         Personalized hosting · ${monthlyPrice}/month</label>
-      <p>Includes buyer links, QR codes, an inbox and {monthlyQuestions} automatic answers each month.
-        This preview simulates billing. Turning hosting off pauses shared links.</p>
+      <p>Includes buyer links, QR codes, website chat, an inbox and {monthlyQuestions} automatic answers each month.
+        This preview simulates billing. Turning hosting off pauses shared links and chat.</p>
       {current && <small>{current.answered} of {monthlyQuestions} answers used this month</small>}
     </div>
     {current && <>
@@ -88,7 +89,7 @@ export function AddPlan({ path, existing, close, finish }: {
         await finish('plans', 'Found ' + count + ' ' + ready)
       }
       else if (result.links) await finish('sources', 'Found PDF links on this page. Choose a PDF to submit for modeling.')
-      else await finish('sources', 'Submission saved for manual review. The modeling team can now prepare a preview.')
+      else await finish('sources', 'Submission saved. Check the source and add verified details for the modeling team.')
     })
   }
   return <Modal title="Add a floor plan" close={close}>
@@ -146,6 +147,7 @@ export function Review({ plan, path, finish, close, startInTour }: {
     <div className="stack">
       <img className="review-image" src={'/api' + path + '/plans/' + plan.id + '/plan'} alt="Floor plan"/>
       <Summary plan={plan}/>
+      <DrawingNotes plan={plan}/>
       <button className="btn outline" onClick={() => setTour(true)}>Preview walkthrough <ArrowRight/></button>
       <ModelNotes plans={[plan]}/>
       {editing ? <>

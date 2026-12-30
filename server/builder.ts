@@ -43,6 +43,11 @@ export function saveSource(store: Store, owner: string, community: string,
     for (const { listing, sheets } of designs) {
       const key = sheets.length === 2 ? digest(Buffer.concat(sheets)) : null
       if (profileFor(key)) convertible++
+      if (key) {
+        store.run(`DELETE FROM plan_reviews WHERE target IN (
+          SELECT id FROM floor_designs WHERE source_id=? AND url=? AND plan_id IS NULL AND drawing_key<>?
+        )`, id, listing.url, key)
+      }
       store.run(
         `INSERT INTO floor_designs(id,account_id,source_id,url,listing,first_floor,second_floor,drawing_key)
          VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source_id,url) DO UPDATE SET
@@ -73,9 +78,15 @@ export function builderRoutes(router: Router, store: Store) {
     const owner = signedIn(store, req).id
     const current = store.community(owner, req.params.id)
     const input = settings.parse(req.body)
-    store.run(
-      'UPDATE communities SET name=?,location=?,advisor=?,hosted=?,faqs=? WHERE id=? AND account_id=?',
-      input.name, input.location, input.advisor, Number(input.hosted), JSON.stringify(input.faqs), current.id, owner)
+    store.transaction(() => {
+      store.run(
+        'UPDATE communities SET name=?,location=?,advisor=?,hosted=?,faqs=? WHERE id=? AND account_id=?',
+        input.name, input.location, input.advisor, Number(input.hosted), JSON.stringify(input.faqs), current.id, owner)
+      // The website follows the community's current advisor. Personal QR links keep their assigned rep.
+      store.run(`UPDATE shortlists SET advisor=? WHERE token IN (
+        SELECT token FROM widgets WHERE community_id=? AND active=1
+      )`, input.advisor, current.id)
+    })
     res.json({ id: current.id })
   })
 
@@ -100,7 +111,8 @@ export function builderRoutes(router: Router, store: Store) {
     const row = store.get<{document: Uint8Array}>(
       "SELECT document FROM sources WHERE id=? AND account_id=? AND kind='pdf'", req.params.id, owner)
     if (!row) throw new Problem(404, 'File unavailable.')
-    res.attachment('floor-plans.pdf').type('application/pdf').send(Buffer.from(row.document))
+    if (req.query.view !== '1') res.attachment('floor-plans.pdf')
+    res.type('application/pdf').send(Buffer.from(row.document))
   })
 
   router.get('/designs/:id/floors/:level', (req, res) => {
