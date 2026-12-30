@@ -132,7 +132,6 @@ export function buyerRoutes(router: Router, store: Store) {
     const key = req.params.key
     // Serialize retries across server instances and preserve earlier follow-up questions.
     await store.transaction(async () => {
-      await store.lock('lead:' + key + ':' + input.email)
       const share = await resolveShare(store, key)
       if (input.planId) required(share.marks.get(input.planId))
       const session = input.session
@@ -144,15 +143,15 @@ export function buyerRoutes(router: Router, store: Store) {
         visitor = token()
         res.cookie('planstead_contact', visitor, { ...cookieOptions(req), path: req.baseUrl + '/s/' + key + '/contact' })
       }
-      const lead = await store.get<{id: string; message: string; phone: string}>(
-        'SELECT id,message,phone FROM planstead.leads WHERE token=? AND email=?', key, input.email)
-      // A shared link and an email identify the inquiry. Only the original
-      // visitor or a verified chat already linked to it may update it.
-      const visitorLeadId = digest(JSON.stringify([key, input.email, visitor]))
-      if (lead && lead.id !== visitorLeadId && lead.id !== chat?.leadId) {
-        throw new Problem(409, 'Please use the original tab for this request or contact the sales team directly.')
+      // Each visitor can submit the same email independently. Only a verified
+      // conversation can resume an older inquiry with a random ID.
+      const leadId = chat?.leadId ?? digest(JSON.stringify([key, input.email, visitor]))
+      await store.lock('lead:' + leadId)
+      const lead = await store.get<{email: string; message: string; phone: string}>(
+        'SELECT email,message,phone FROM planstead.leads WHERE id=? AND token=?', leadId, key)
+      if (lead && lead.email !== input.email) {
+        throw new Problem(409, 'Start a new chat to submit different contact details.')
       }
-      const leadId = lead?.id ?? visitorLeadId
       if (!lead) {
         await store.run('INSERT INTO planstead.leads(id,token,name,email,phone,message,created_at) VALUES(?,?,?,?,?,?,?)',
           leadId, key, input.name, input.email, input.phone, input.message, Date.now())

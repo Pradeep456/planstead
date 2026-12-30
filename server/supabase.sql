@@ -109,9 +109,10 @@ CREATE TABLE IF NOT EXISTS leads (
   phone TEXT NOT NULL,
   message TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'New' CHECK(status IN ('New','Contacted','Visit booked','Closed')),
-  created_at BIGINT NOT NULL,
-  UNIQUE(token,email)
+  created_at BIGINT NOT NULL
 );
+-- A public link can receive independent requests from visitors sharing an email.
+ALTER TABLE planstead.leads DROP CONSTRAINT IF EXISTS leads_token_email_key;
 
 CREATE TABLE IF NOT EXISTS usage (
   community_id TEXT NOT NULL REFERENCES communities ON DELETE CASCADE,

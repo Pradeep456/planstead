@@ -40,11 +40,34 @@ type StoredPlan = Pick<BuilderPlan, 'id' | 'status' | 'feedback' | 'sourceId'> &
   asset: string
 }
 
+function applyLocalSchema(db: DatabaseSync) {
+  const schema = readFileSync(join(root, 'server/schema.sql'), 'utf8')
+  const uniqueEmail = db.prepare(`SELECT 1 FROM pragma_index_list('leads') AS idx
+    WHERE idx.origin='u' AND (SELECT group_concat(name) FROM pragma_index_info(idx.name))='token,email'`).get()
+  if (!uniqueEmail) return db.exec(schema)
+
+  // SQLite can only remove UNIQUE(token,email) by rebuilding the table.
+  // Keep existing lead IDs and prevent cascading deletes of plans and chat links.
+  db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE')
+  try {
+    db.exec('CREATE TEMP TABLE saved_leads AS SELECT * FROM leads; DROP TABLE leads')
+    db.exec(schema)
+    db.exec('INSERT INTO leads SELECT * FROM saved_leads; DROP TABLE saved_leads')
+    if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('Invalid inquiry references.')
+    db.exec('COMMIT')
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  } finally {
+    db.exec('PRAGMA foreign_keys=ON')
+  }
+}
+
 function localDatabase(directory: string) {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   const db = new DatabaseSync(join(directory, 'planstead.sqlite'))
   db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;')
-  db.exec(readFileSync(join(root, 'server/schema.sql'), 'utf8'))
+  applyLocalSchema(db)
   if (db.prepare('PRAGMA user_version').get()?.user_version !== 0) return db
   const run = (sql: string, ...args: string[]) => db.prepare(sql).run(...args)
   db.exec('BEGIN IMMEDIATE')

@@ -92,8 +92,7 @@ CREATE TABLE IF NOT EXISTS leads (
   phone TEXT NOT NULL,
   message TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'New' CHECK(status IN ('New','Contacted','Visit booked','Closed')),
-  created_at INTEGER NOT NULL,
-  UNIQUE(token,email)
+  created_at INTEGER NOT NULL
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS usage (

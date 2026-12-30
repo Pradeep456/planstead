@@ -59,6 +59,8 @@ Supply the following values through the server's environment. Configure the thre
 
 ### Initialize or migrate a Supabase project
 
+For an existing Planstead Supabase installation, run `ALTER TABLE planstead.leads DROP CONSTRAINT IF EXISTS leads_token_email_key;` as the table owner before upgrading. This lets different buyers on the same link use a shared email address. Local SQLite installations upgrade automatically on startup.
+
 1. For a new project, set the three variables above using its administrator database URL for initialization. Run `npm run supabase:init` once to install the schema, role, row-level policies and two private buckets. Use a secure password prompt such as `\password planstead_app` in an administrator psql session to assign the runtime password. Store the application URL in a secret manager.
 2. For an existing local installation, stop writes and back up the whole data directory, including `planstead.sqlite` and `models/`. Keep this backup private. Use a destination with empty Planstead tables. Run the following commands with the same backup path.
 
