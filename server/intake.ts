@@ -148,12 +148,9 @@ export async function importProject(input: string) {
       }
       const document = parse(page.bytes.toString())
       const cards = listings(document, url)
-      if (cards.length) {
-        url.search = ''
-        url.pathname = url.pathname.replace(/\/$/, '')
-      }
+      const title = cards.length ? url.origin + url.pathname.replace(/\/$/, '') : url.href
       return {
-        file: null, links: discoverLinks(document, url), title: url.href,
+        file: null, links: discoverLinks(document, url), title,
         designs: await readDrawings(cards)
       }
     }
