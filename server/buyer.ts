@@ -144,8 +144,8 @@ export function buyerRoutes(router: Router, store: Store) {
         visitor = token()
         res.cookie('planstead_contact', visitor, { ...cookieOptions(req), path: req.baseUrl + '/s/' + key + '/contact' })
       }
-      const lead = await store.get<{id: string; message: string}>(
-        'SELECT id,message FROM planstead.leads WHERE token=? AND email=?', key, input.email)
+      const lead = await store.get<{id: string; message: string; phone: string}>(
+        'SELECT id,message,phone FROM planstead.leads WHERE token=? AND email=?', key, input.email)
       // A shared link and an email identify the inquiry. Only the original
       // visitor or a verified chat already linked to it may update it.
       const visitorLeadId = digest(JSON.stringify([key, input.email, visitor]))
@@ -156,10 +156,14 @@ export function buyerRoutes(router: Router, store: Store) {
       if (!lead) {
         await store.run('INSERT INTO planstead.leads(id,token,name,email,phone,message,created_at) VALUES(?,?,?,?,?,?,?)',
           leadId, key, input.name, input.email, input.phone, input.message, Date.now())
-      } else if (lead.message !== input.message && !lead.message.endsWith('\n' + input.message)) {
-        const message = [...(lead.message + '\n' + input.message)].slice(-12000).join('')
-        await store.run(`UPDATE planstead.leads SET message=?,phone=coalesce(nullif(?,''),phone),status='New',created_at=?
-                         WHERE id=?`, message, input.phone, Date.now(), leadId)
+      } else {
+        const repeat = lead.message === input.message || lead.message.endsWith('\n' + input.message)
+        const phone = input.phone || lead.phone
+        if (!repeat || phone !== lead.phone) {
+          const message = repeat ? lead.message : [...(lead.message + '\n' + input.message)].slice(-12000).join('')
+          await store.run(`UPDATE planstead.leads SET message=?,phone=?,status='New',created_at=? WHERE id=?`,
+            message, phone, Date.now(), leadId)
+        }
       }
       if (input.planId) {
         await store.run('INSERT INTO planstead.lead_plans VALUES(?,?) ON CONFLICT DO NOTHING', leadId, input.planId)

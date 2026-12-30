@@ -309,6 +309,19 @@ test('builder shortlists, after-hours answers and private lead handoff', async t
   }, 409)
   assert.deepEqual((await owner('/workspace')).leads, [{ ...leads[0], status: 'Contacted' }])
 
+  const callback = { ...lead, message: 'Is Monday open?', phone: '555-0123' }
+  await buyer(link + '/contact', callback, 201)
+  const updated = (await owner('/workspace')).leads[0]
+  assert.equal(updated.phone, callback.phone)
+  assert.equal(updated.message, leads[0].message)
+  assert.equal(updated.status, 'New')
+  await owner('/leads/' + updated.id, { status: 'Contacted' }, 200, 'PATCH')
+  await buyer(link + '/contact', callback, 201)
+  await buyer(link + '/contact', { ...callback, phone: '' }, 201)
+  assert.deepEqual((await owner('/workspace')).leads, [{ ...updated, status: 'Contacted' }])
+  await buyer(link + '/contact', { ...callback, phone: '555-0124' }, 201)
+  assert.equal((await owner('/workspace')).leads[0].phone, '555-0124')
+
   // Direct contact shares the tab's visitor credential without attaching chat history.
   const tab = session()
   await buyer(pair + '/contact', { ...lead, visitor: tab.visitor }, 201)
