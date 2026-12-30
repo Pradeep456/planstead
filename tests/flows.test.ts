@@ -303,7 +303,22 @@ test('builder shortlists, after-hours answers and private lead handoff', async t
   assert.ok(!JSON.stringify(await buyer(link)).includes(lead.email))
   await other('/leads/' + leads[0].id, { status: 'Contacted' }, 404, 'PATCH')
   await owner('/leads/' + leads[0].id, { status: 'Contacted' }, 200, 'PATCH')
-  assert.equal((await owner('/workspace')).leads[0].status, 'Contacted')
+  const otherBuyer = browser()
+  await otherBuyer(link + '/contact', {
+    ...lead, message: 'Change the appointment', phone: '555-0100', planId: a.id
+  }, 409)
+  assert.deepEqual((await owner('/workspace')).leads, [{ ...leads[0], status: 'Contacted' }])
+
+  // Direct contact shares the tab's visitor credential without attaching chat history.
+  const tab = session()
+  await buyer(pair + '/contact', { ...lead, visitor: tab.visitor }, 201)
+  await buyer(pair + '/contact', { ...lead, visitor: randomUUID() }, 409)
+  await buyer(pair + '/ask', { id: flat5.id, session: tab, question: 'Can I visit?' })
+  await buyer(pair + '/contact', { ...lead, session: tab }, 201)
+  const workspace = await owner('/workspace') as Workspace
+  assert.equal(workspace.leads.length, 2)
+  assert.equal(workspace.conversations.find(item => item.id === tab.conversationId)?.leadId,
+    workspace.leads.find(item => item.id !== leads[0].id)?.id)
 })
 
 test('existing sample QR codes keep their plans and custom contacts through the rename', async t => {
@@ -611,6 +626,15 @@ test('widget scopes framing, messages, consent and advisor handoff to the right 
   assert.ok(!JSON.stringify(history).includes(lead.email))
   assert.ok(!JSON.stringify(await buyer(path)).includes(visit.conversationId))
   assert.deepEqual(await buyer(path + '/history', session()), [])
+  const another = session()
+  const otherBuyer = browser()
+  await otherBuyer(path + '/ask', { ...first, session: another, turnId: randomUUID() })
+  await otherBuyer(path + '/contact', {
+    ...lead, session: another, message: 'Please change my number', phone: '555-0100', planId: plans[2].id
+  }, 409)
+  const after = await owner('/workspace') as Workspace
+  assert.deepEqual(after.leads, leads)
+  assert.equal(after.conversations.find(item => item.id === another.conversationId)?.leadId, null)
   await owner(route, { ...c, hosted: false }, 200, 'PUT')
   await buyer(path + '/history', visit, 404)
   await buyer(path + '/ask', first, 404)

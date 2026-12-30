@@ -1,11 +1,11 @@
-import { randomUUID } from 'node:crypto'
+import { parse } from 'cookie'
 import type { Router } from 'express'
 import { z } from 'zod'
 import type { Collection, FAQ, Plan } from '../shared.ts'
-import { signedInBuilder } from './auth.ts'
+import { cookieOptions, signedInBuilder } from './auth.ts'
 import { sendAsset } from './files.ts'
 import { chatRoutes, chatSession, verifySession } from './conversations.ts'
-import { Problem, required, Store, token } from './store.ts'
+import { digest, Problem, required, Store, token } from './store.ts'
 
 const privateMessage = 'This collection is unavailable. Please ask your sales team for a new link.'
 
@@ -126,6 +126,7 @@ export function buyerRoutes(router: Router, store: Store) {
       message: z.string().trim().min(2).max(2000),
       consent: z.literal(true),
       planId: z.uuid().optional(),
+      visitor: z.uuid().optional(),
       session: chatSession.optional()
     }).parse(req.body)
     const key = req.params.key
@@ -135,10 +136,23 @@ export function buyerRoutes(router: Router, store: Store) {
       const share = await resolveShare(store, key)
       if (input.planId) required(share.marks.get(input.planId))
       const session = input.session
-      if (session) required(await verifySession(store, key, session))
+      const chat = session && required(await verifySession(store, key, session))
+      // Older direct-contact forms have no tab credential. Give them a private
+      // cookie scoped to this share so retries can still prove ownership.
+      let visitor = session?.visitor ?? input.visitor ?? parse(req.headers.cookie || '').planstead_contact
+      if (!visitor) {
+        visitor = token()
+        res.cookie('planstead_contact', visitor, { ...cookieOptions(req), path: req.baseUrl + '/s/' + key + '/contact' })
+      }
       const lead = await store.get<{id: string; message: string}>(
         'SELECT id,message FROM planstead.leads WHERE token=? AND email=?', key, input.email)
-      const leadId = lead?.id ?? randomUUID()
+      // A shared link and an email identify the inquiry. Only the original
+      // visitor or a verified chat already linked to it may update it.
+      const visitorLeadId = digest(JSON.stringify([key, input.email, visitor]))
+      if (lead && lead.id !== visitorLeadId && lead.id !== chat?.leadId) {
+        throw new Problem(409, 'Please use the original tab for this request or contact the sales team directly.')
+      }
+      const leadId = lead?.id ?? visitorLeadId
       if (!lead) {
         await store.run('INSERT INTO planstead.leads(id,token,name,email,phone,message,created_at) VALUES(?,?,?,?,?,?,?)',
           leadId, key, input.name, input.email, input.phone, input.message, Date.now())

@@ -20,8 +20,8 @@ type Resolve = (key: string) => Promise<Share>
 // The link is shared by a whole household or website. Only a browser holding
 // the separate visitor credential can resume an individual conversation.
 export async function verifySession(store: Store, key: string, session: ChatSession) {
-  const row = await store.get<{ token: string; visitor: string }>(
-    'SELECT token,visitor_hash AS visitor FROM planstead.conversations WHERE id=?', session.conversationId)
+  const row = await store.get<{ token: string; visitor: string; leadId: string | null }>(
+    'SELECT token,visitor_hash AS visitor,lead_id AS "leadId" FROM planstead.conversations WHERE id=?', session.conversationId)
   if (row && (row.token !== key || row.visitor !== digest(session.visitor))) {
     throw new Problem(404, 'This conversation is unavailable.')
   }

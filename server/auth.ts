@@ -47,7 +47,7 @@ export async function signedInBuilder(store: Store, req: Request): Promise<Accou
   return account
 }
 
-function cookieOptions(req: Request) {
+export function cookieOptions(req: Request) {
   return {
     httpOnly: true,
     sameSite: embedded ? 'none' as const : 'lax' as const,

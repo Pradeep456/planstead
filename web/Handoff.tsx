@@ -5,6 +5,7 @@ import {
 import QRCode from 'qrcode'
 import type { ChatSession, Collection, Plan } from '../shared.ts'
 import { api, rootFor, useAction } from './api'
+import { getSession } from './chatSession'
 import { Alert, formatArea, Modal } from './ui'
 
 export function ShareLink({ url, demo }: { url: string; demo: boolean }) {
@@ -99,7 +100,8 @@ export function Contact({ data, path, message, close, session, plan }: {
       e.preventDefault()
       const fields = Object.fromEntries(new FormData(e.currentTarget))
       void run(async () => {
-        await api(path + '/contact', { ...fields, consent: fields.consent === 'on', session, planId: plan?.id })
+        const identity = session ? { session } : { visitor: getSession(path).visitor }
+        await api(path + '/contact', { ...fields, consent: fields.consent === 'on', ...identity, planId: plan?.id })
         setDone(true)
       })
     }}>
