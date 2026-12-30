@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight, ArrowUpRight, Box, Check, ChevronLeft, ChevronRight, FileUp, Menu, QrCode, X } from 'lucide-react'
-import { basePrice, volumePrice, monthlyPrice, monthlyQuestions } from '../shared.ts'
+import { basePrice, volumePrice, monthlyPrice, monthlyQuestions, sampleName } from '../shared.ts'
 import { api, useAction } from './api'
 import { Alert, Brand, formatArea } from './ui'
-import samples from '../showroom/palma.json'
+import samples from '../showroom/heights.json'
 
 const rooms = [
   { id: 'living', title: 'Living room', alt: 'Sunlit living room with wood paneling and a stone coffee table' },
@@ -70,7 +70,7 @@ function Samples() {
     <div className="sample-heading">
       <div>
         <div className="eyebrow">Sample showroom</div>
-        <h2>Step inside Myscape Palma</h2>
+        <h2>Step inside {sampleName}</h2>
       </div>
       <a className="link-btn" href="/demo">View all 7 floor plans <ArrowUpRight/></a>
     </div>
@@ -98,8 +98,8 @@ function Process() {
   return <section className="process" id="how">
     <div className="wrap">
       <div className="cutaway">
-        <img loading="lazy" alt={'Palma Flat 6 ' + (empty ? 'empty shell' : 'furnished model')}
-          src={empty ? '/images/shell-26.webp' : '/images/palma-26.webp'}/>
+        <img loading="lazy" alt={sampleName + ' Flat 6 ' + (empty ? 'empty shell' : 'furnished model')}
+          src={empty ? '/images/shell-26.webp' : '/images/heights-26.webp'}/>
         <div className="segments">
           <button aria-pressed={empty} onClick={() => setEmpty(true)}>Empty</button>
           <button aria-pressed={!empty} onClick={() => setEmpty(false)}>Furnished</button>

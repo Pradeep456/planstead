@@ -1,6 +1,6 @@
 # Planstead
 
-Private pilot for walkable floor plans, personalized buyer shortlists and community sales inquiries. The server serves the built website and its API on the same origin. The package includes seven PALMA models and the plan metadata they use.
+Private pilot for walkable floor plans, personalized buyer shortlists and community sales inquiries. The server serves the built website and its API on the same origin. The package includes seven models under the fictional community name Planstead Heights.
 
 ## Run the site
 
@@ -17,7 +17,7 @@ Open port 4317 in a browser. For QR codes, visit the site from an origin the buy
 
 - Open `/demo` to try the showroom. Select the hearts on Tower A Flats 5 and 6, choose **Create QR code**, confirm the sales contact, then choose **Open buyer view**. Try “What do I get for 112 extra sq ft?” Use fictional information to request a visit.
 - Open `/demo/workspace` in the original showroom browser and choose **Buyer inbox** to see the request. Sample accounts are temporary and have separate sessions.
-- Open `/signup` to create a builder account. Add a community, set the sales contact and choose whether to enable hosting. Upload the original Myscape Palma mini brochure to preview all seven previously modeled layouts. Review and approve each one to enable the offline HTML download and showroom. The downloaded tour works directly in a WebGL browser. QR sharing, inquiries and Q&A use the server.
+- Open `/signup` to create a builder account. Add a community, set the sales contact and choose whether to enable hosting. Upload the original sample brochure to preview all seven previously modeled layouts. Review and approve each one to enable the offline HTML download and showroom. The downloaded tour works directly in a WebGL browser. QR sharing, inquiries and Q&A use the server.
 - Use **Hosting & FAQs** to manage answers and hosting. Turning off hosting suspends existing links. Answers use local matching against the approved FAQs and plan details. The buyer can send an unanswered question to the assigned sales contact through the inbox. Pricing is illustrative and billing is simulated.
 
 ## Storage and configuration
@@ -33,7 +33,7 @@ A new installation creates an empty SQLite database at `~/.local/share/planstead
 
 ## Prepare a new layout
 
-The project page importer checks one public HTTPS page for PDF links. Direct PDF submission accepts up to 40 MiB. Only an exact match to the reviewed PALMA PDF loads the bundled previews. Other submissions require a modeler to produce and check a tour.
+The project page importer checks one public HTTPS page for PDF links. Direct PDF submission accepts up to 40 MiB. Only an exact match to the reviewed sample PDF loads the bundled previews. Other submissions require a modeler to produce and check a tour.
 
 Use the local studio commands on the server. Replace uppercase placeholders with actual IDs and paths.
 

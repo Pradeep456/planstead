@@ -212,8 +212,12 @@
   .portal-nav .btn { padding: 11px 14px; min-height: 40px; }
   .first-run p { font-size: 16px; }
   .community-bar { gap: 15px; }
-  .community-bar .row { gap: 12px; }
-  .community-bar .select select { padding-block: 10px; }
+  .community-bar .row { gap: 8px; }
+  .community-bar .row:first-child { min-width: 0; flex-wrap: nowrap; }
+  .community-bar .link-btn { flex-shrink: 0; }
+  .community-bar .select select { padding: 11px 30px 11px 12px; font-size: 14px; }
+  .community-bar .select svg:first-child { display: none; }
+  .community-bar .select svg:last-child { right: 8px; }
   .section-tabs { gap: 9px; justify-content: space-between; }
   .section-tabs .short-label { display: inline; }
   .section-tabs button { font-size: 13px; padding-block: 11px; gap: 5px; }
@@ -221,7 +225,7 @@
   .board-title { margin: 24px 0 21px; align-items: start; }
   .board-title > div { flex: 1; }
   .board-title h1 { font-size: 36px; }
-  .board-title p { font-size: 13px; margin-top: 6px; }
+  .board-title p { font-size: 13px; margin-top: 6px; text-wrap: balance; }
   .surface { padding: 18px; }
   .option-box, .faq { padding: 15px; }
   .option-box p, .option-box small { margin-left: 0; }

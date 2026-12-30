@@ -4,13 +4,16 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mkdirSync, readFileSync } from 'node:fs'
+import { sampleName } from '../shared.ts'
 import type { Account, BuilderPlan, Community, Lead, PlanInfo, SalesCollection, Source, Workspace } from '../shared.ts'
 
 export const root = dirname(dirname(fileURLToPath(import.meta.url)))
 export const dataDir = resolve(process.env.PLANSTEAD_DATA || join(homedir(), '.local/share/planstead'))
 export const samples: (PlanInfo & { asset: string })[] =
-  JSON.parse(readFileSync(join(root, 'showroom/palma.json'), 'utf8'))
-export const palmaDigest = 'acb6451d98d5cdf4be07fceb97522fdf097bac07b8052f20a6af14fccbc7d031'
+  JSON.parse(readFileSync(join(root, 'showroom/heights.json'), 'utf8'))
+export const sampleBrochureDigest = 'acb6451d98d5cdf4be07fceb97522fdf097bac07b8052f20a6af14fccbc7d031'
+const demoCompany = 'Planstead demo'
+const demoAdvisor = 'Demo sales team'
 export const token = () => randomBytes(24).toString('base64url')
 export const digest = (value: Buffer | string) => createHash('sha256').update(value).digest('hex')
 export const month = () => new Date().toISOString().slice(0, 7)
@@ -43,6 +46,26 @@ export class Store {
     this.db = new DatabaseSync(join(directory, 'planstead.sqlite'))
     this.db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;')
     this.db.exec(readFileSync(join(root, 'server/schema.sql'), 'utf8'))
+    if (this.get<{ user_version: number }>('PRAGMA user_version')?.user_version === 0) {
+      this.transaction(() => this.renameSample())
+    }
+  }
+
+  private renameSample() {
+    // Preserve custom names, existing sign-ins and the tokens printed on QR codes.
+    this.run("UPDATE accounts SET company=? WHERE email IS NULL AND company='Myscape'", demoCompany)
+    this.run(`UPDATE communities SET name=? WHERE name='Myscape Palma'
+              AND account_id IN (SELECT id FROM accounts WHERE email IS NULL)`, sampleName)
+    this.run(`UPDATE communities SET advisor=? WHERE advisor='Palma sales team'
+              AND account_id IN (SELECT id FROM accounts WHERE email IS NULL)`, demoAdvisor)
+    this.run(`UPDATE shortlists SET advisor=? WHERE advisor='Palma sales team' AND community_id IN (
+                SELECT c.id FROM communities c JOIN accounts a ON c.account_id=a.id WHERE a.email IS NULL
+              )`, demoAdvisor)
+    // An exact brochure match can also assign a bundled model to a builder account.
+    for (const plan of samples) {
+      this.run('UPDATE plans SET asset=? WHERE asset=?', plan.asset, 'palma-' + plan.page)
+    }
+    this.db.exec('PRAGMA user_version=1')
   }
 
   get<T>(sql: string, ...values: SQLInputValue[]) {
@@ -100,12 +123,11 @@ export class Store {
   createDemo() {
     const id = randomUUID()
     const community = randomUUID()
-    const company = 'Myscape'
-    this.run('INSERT INTO accounts(id,company,created_at) VALUES(?,?,?)', id, company, Date.now())
+    this.run('INSERT INTO accounts(id,company,created_at) VALUES(?,?,?)', id, demoCompany, Date.now())
     this.run(`INSERT INTO communities(id,account_id,name,location,advisor,hosted)
-              VALUES(?,?,?,?,?,1)`, community, id, 'Myscape Palma', 'Hyderabad, India', 'Palma sales team')
+              VALUES(?,?,?,?,?,1)`, community, id, sampleName, 'Hyderabad, India', demoAdvisor)
     this.addSamples(id, community, null)
-    return { id, company, demo: true, email: null }
+    return { id, company: demoCompany, demo: true, email: null }
   }
 
   showroom(account: Account, communityId?: string): SalesCollection {

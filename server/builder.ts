@@ -5,7 +5,7 @@ import { leadStatuses, maxPdfBytes } from '../shared.ts'
 import { signedIn } from './auth.ts'
 import { sendAsset } from './files.ts'
 import { checkPdf, importProject } from './intake.ts'
-import { digest, palmaDigest, Problem, Store } from './store.ts'
+import { digest, sampleBrochureDigest, Problem, Store } from './store.ts'
 
 const name = z.string().trim().min(1).max(90)
 const settings = z.object({
@@ -31,8 +31,9 @@ function saveSource(store: Store, owner: string, community: string,
       fingerprint, source.file, JSON.stringify(source.links), Date.now())
     if (!created.changes) throw new Problem(409, 'This source is already in this community.')
     // Only the exact reviewed brochure can use the existing geometry.
-    if (fingerprint === palmaDigest) store.addSamples(owner, community, id)
-    return { id, matched: fingerprint === palmaDigest, links: source.links.length }
+    const matched = fingerprint === sampleBrochureDigest
+    if (matched) store.addSamples(owner, community, id)
+    return { id, matched, links: source.links.length }
   })
 }
 

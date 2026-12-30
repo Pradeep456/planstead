@@ -92,6 +92,7 @@ export type Collection = {
 }
 export type SalesCollection = Collection & { id: string; hosted: boolean }
 export type Answer = { text: string; source: string | null }
+export const sampleName = 'Planstead Heights'
 export const monthlyQuestions = 500
 export const maxPdfBytes = 40 * 1024 * 1024
 export const basePrice = 349

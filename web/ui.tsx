@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, Box, ChevronDown, LoaderCircle, X } from 'lucide-react'
-import type { Plan } from '../shared.ts'
+import { sampleName, type Plan } from '../shared.ts'
 
 export function Brand() {
   return <a className="brand" href="/" aria-label="Planstead home">
@@ -95,7 +95,8 @@ export function ModelNotes({ plans }: { plans: Plan[] }) {
   if (!plans.some(p => p.page)) return null
   return <details className="model-note">
     <summary>About these illustrations and dimensions</summary>
-    <p>Room sizes and area schedules come from Myscape Palma’s brochure, pages 22–28.
+    <p>{sampleName} is a fictional name for this sample community.
+      Room sizes and area schedules come from pages 22–28 of the source brochure.
       All seven balcony schedules exceed their printed rectangles. For Tower A, Flats 2 & 3,
       the drawings give 146.67 sq ft and the schedule lists 154 sq ft. Models follow the printed dimensions.
       Please confirm the boundaries with the architect.</p>

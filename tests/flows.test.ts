@@ -68,7 +68,7 @@ test('builder sign-in, private intake, revision round, reuse and revocable shari
   writeFileSync(join(dir, 'plan.json'), JSON.stringify(details))
   writeFileSync(join(dir, 'tour.html'), '<html><body>Initial</body></html>')
   for (const image of ['plan.webp','doll.webp']) {
-    writeFileSync(join(dir, image), readFileSync(join(root, 'public/images/palma-22.webp')))
+    writeFileSync(join(dir, image), readFileSync(join(root, 'public/images/heights-22.webp')))
   }
   const plan = stage(store, source.id, dir)
   const route = '/plans/' + plan
@@ -111,6 +111,8 @@ test('individual sample sessions, scoped links, after-hours answers and private 
   const sample = browser('/api/demo'), other = browser('/api/demo'), buyer = browser()
   const first: Workspace = await sample('/start', {})
   const second: Workspace = await other('/start', {})
+  assert.equal(first.communities[0].name, 'Planstead Heights')
+  assert.equal(first.communities[0].advisor, 'Demo sales team')
   assert.notEqual(first.account.id, second.account.id)
   assert.equal((await sample('/start', {})).account.id, first.account.id)
   assert.equal(first.plans.length, 7)
@@ -123,7 +125,7 @@ test('individual sample sessions, scoped links, after-hours answers and private 
   assert.deepEqual((await buyer(link)).plans.map((p: { id: string }) => p.id), ids)
   await buyer(link + '/plans/' + c.id + '/tour', undefined, 404)
   await buyer(link + '/plans/' + b.id + '/download', undefined, 403)
-  assert.match(await buyer(link + '/plans/' + b.id + '/tour'), /PALMA · Tower A · Flats 2/)
+  assert.match(await buyer(link + '/plans/' + b.id + '/tour'), /Planstead Heights · Tower A · Flats 2/)
   assert.match((await buyer(link + '/ask', { id: b.id, question: 'How big is the living room?' })).text, /21′8″/)
   const [flat5, flat6] = first.plans.slice(3, 5)
   const pair = '/s/' + (await sample(url, { ids: [flat6.id, flat5.id] }, 201)).token
@@ -152,6 +154,41 @@ test('individual sample sessions, scoped links, after-hours answers and private 
   await other('/leads/' + leads[0].id, { status: 'Contacted' }, 404, 'PATCH')
   await sample('/leads/' + leads[0].id, { status: 'Contacted' }, 200, 'PATCH')
   assert.equal((await sample('/workspace')).leads[0].status, 'Contacted')
+})
+
+test('existing sample QR codes keep their plans and custom contacts through the rename', async t => {
+  const { browser, store, dir } = await fixture(t)
+  const sample = browser('/api/demo')
+  const buyer = browser()
+  const { communities, plans } = await sample('/start', {}) as Workspace
+  const share = '/communities/' + communities[0].id + '/share'
+  const ids = [plans[0].id]
+  const original = await sample(share, { ids, advisor: 'Palma sales team' }, 201)
+  const custom = await sample(share, { ids, advisor: 'Jamie' }, 201)
+  const builder = browser()
+  await builder('/signup', { ...account(), company: 'Myscape' }, 201)
+  await builder('/communities', { ...community, name: 'Myscape Palma' }, 201)
+  store.db.exec(`
+    UPDATE accounts SET company='Myscape' WHERE email IS NULL;
+    UPDATE communities SET name='Myscape Palma',advisor='Palma sales team'
+      WHERE account_id IN (SELECT id FROM accounts WHERE email IS NULL);
+    UPDATE plans SET asset='palma-22' WHERE asset='heights-22';
+    PRAGMA user_version=0;
+  `)
+  const upgraded = new Store(dir)
+  upgraded.db.close()
+
+  const link = '/s/' + original.token
+  const saved = await buyer(link)
+  assert.equal(saved.name, 'Planstead Heights')
+  assert.equal(saved.company, 'Planstead demo')
+  assert.equal(saved.advisor, 'Demo sales team')
+  assert.equal((await buyer('/s/' + custom.token)).advisor, 'Jamie')
+  assert.match(await buyer(link + '/plans/' + ids[0] + '/tour'), /Planstead Heights · Tower A · Flat 1/)
+  assert.equal((await sample('/workspace')).communities[0].advisor, saved.advisor)
+  const real = await builder('/workspace')
+  assert.equal(real.account.company, 'Myscape')
+  assert.equal(real.communities[0].name, 'Myscape Palma')
 })
 
 test('single-page brochure discovery keeps PDF queries and blocks nonpublic destinations', () => {

@@ -31,7 +31,7 @@ function findFAQ(faqs: FAQ[], question: string) {
 export function answerFor(plan: Plan, faqs: FAQ[], question: string, shortlist: Plan[]): Answer {
   const faq = findFAQ(faqs, question)
   if (faq) return { text: faq.answer, source: 'Community FAQs' }
-  const source = plan.page ? 'PALMA brochure · p. ' + plan.page : plan.name
+  const source = plan.page ? 'Source brochure · p. ' + plan.page : plan.name
   const answer = (text: string) => ({ text, source })
   const fallback = {
     text: 'I don’t have a confirmed answer for that. Send this question to the sales team with your plans.',
@@ -44,10 +44,10 @@ export function answerFor(plan: Plan, faqs: FAQ[], question: string, shortlist: 
     const comparison = areaComparison(shortlist)
     if (!comparison) return fallback
     const pages = shortlist.map(item => item.page).filter(Boolean)
-    return { text: comparison, source: pages.length === 2 ? 'PALMA brochure · pp. ' + pages.join(', ') : 'Selected floor plans' }
+    return { text: comparison, source: pages.length === 2 ? 'Source brochure · pp. ' + pages.join(', ') : 'Selected floor plans' }
   }
   if (plan.page && /kitchen/.test(text) && /include|come with|fittings|design|provided|furnished|suppl|platform|accessories/.test(text)) {
-    return { text: 'The buyer installs the kitchen platform, fittings and accessories. The kitchen in the tour is an illustration.', source: 'PALMA brochure · p. 29' }
+    return { text: 'The buyer installs the kitchen platform, fittings and accessories. The kitchen in the tour is an illustration.', source: 'Source brochure · p. 29' }
   }
   if (plan.page && /furnish|furniture|decor/.test(text)) {
     return { text: 'Furniture, finishes, lighting and views are illustrative. Switch to Shell in the tour to see the empty rooms.', source: 'Model notes' }

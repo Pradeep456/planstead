@@ -80,7 +80,7 @@ export function AddPlan({ path, existing, close, finish }: {
       if (mode === 'pdf' && (!file || file.size > maxPdfBytes)) throw new Error('Choose a PDF up to 40 MB.')
       const destination = path + '/sources' + (mode === 'pdf' ? '?name=' + encodeURIComponent(file!.name) : '')
       const result = await api<{ matched: boolean; links: number }>(destination, mode === 'pdf' ? file : { url })
-      if (result.matched) await finish('plans', 'Your brochure matches the seven available PALMA models. Review the previews below.')
+      if (result.matched) await finish('plans', 'Your brochure matches seven existing models. Review the previews below.')
       else if (result.links) await finish('sources', 'Found PDF links on this page. Choose a PDF to submit for modeling.')
       else await finish('sources', 'Submission saved for manual review. The modeling team can now prepare a preview.')
     })

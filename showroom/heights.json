@@ -1,6 +1,6 @@
 [
   {
-    "asset": "palma-22",
+    "asset": "heights-22",
     "name": "Tower A · Flat 1",
     "sqft": 2441,
     "beds": 3,
@@ -82,7 +82,7 @@
     ]
   },
   {
-    "asset": "palma-23",
+    "asset": "heights-23",
     "name": "Tower A · Flats 2 & 3",
     "sqft": 2412,
     "beds": 3,
@@ -164,7 +164,7 @@
     ]
   },
   {
-    "asset": "palma-24",
+    "asset": "heights-24",
     "name": "Tower A · Flat 4",
     "sqft": 2596,
     "beds": 3,
@@ -258,7 +258,7 @@
     ]
   },
   {
-    "asset": "palma-25",
+    "asset": "heights-25",
     "name": "Tower A · Flat 5",
     "sqft": 2517,
     "beds": 3,
@@ -348,7 +348,7 @@
     ]
   },
   {
-    "asset": "palma-26",
+    "asset": "heights-26",
     "name": "Tower A · Flat 6",
     "sqft": 2629,
     "beds": 3,
@@ -442,7 +442,7 @@
     ]
   },
   {
-    "asset": "palma-27",
+    "asset": "heights-27",
     "name": "Tower B · Flats 1 & 2",
     "sqft": 1932,
     "beds": 3,
@@ -512,7 +512,7 @@
     ]
   },
   {
-    "asset": "palma-28",
+    "asset": "heights-28",
     "name": "Tower B · Flats 3–6",
     "sqft": 1934,
     "beds": 3,

@@ -52,7 +52,7 @@ export function stage(store: Store, sourceId: string, directory: string) {
 
 export async function sendAsset(store: Store, req: Request, res: Response,
   asset: string, file: string, allowDownload: boolean) {
-  const folder = asset.startsWith('palma-') ? join(root, 'showroom', asset) : join(store.dir, 'models', asset)
+  const folder = asset.startsWith('heights-') ? join(root, 'showroom', asset) : join(store.dir, 'models', asset)
   if (file === 'plan' || file === 'doll') {
     return res.sendFile(join(folder, file + '.webp'))
   }
