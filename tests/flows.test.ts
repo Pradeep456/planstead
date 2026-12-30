@@ -13,21 +13,41 @@ import { drawingUrls, listings } from '../server/catalog.ts'
 import { walkTest } from '../server/model/walk.ts'
 import type { Home } from '../server/model/types.ts'
 import { Store, root, token } from '../server/store.ts'
+import { SupabaseFiles } from '../server/storage.ts'
 import { stage } from '../server/files.ts'
 import { discoverLinks, projectUrl, publicAddress } from '../server/intake.ts'
 import type { PlanReading, Workspace } from '../shared.ts'
 
-async function fixture(t: TestContext) {
+const supabase = process.env.PLANSTEAD_SUPABASE_TESTS === '1'
+
+async function fixture(t: TestContext, remote = supabase) {
   // Mirror the hidden parent of the default ~/.local/share/planstead directory.
   const dir = mkdtempSync(join(tmpdir(), '.planstead-test-'))
-  const store = new Store(dir, null)
+  const store = new Store(remote ? undefined : dir, null)
+  const accounts = new Set<string>()
+  const files = new Set<string>()
+  if (remote) {
+    assert.ok(store.storage, 'Configure a dedicated Supabase test project')
+    const upload = store.storage.put.bind(store.storage)
+    store.storage.put = async (path, bytes, type) => {
+      await upload(path, bytes, type)
+      files.add(path)
+    }
+  }
   const server = createApp(store).listen(0, '127.0.0.1')
   await once(server, 'listening')
   const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
-  t.after(() => {
+  t.after(async () => {
     server.close()
-    store.db.close()
-    rmSync(dir, { recursive: true, force: true })
+    try {
+      if (remote) {
+        for (const id of accounts) await store.run('DELETE FROM planstead.accounts WHERE id=?', id)
+        if (files.size) await store.storage!.remove([...files])
+      }
+    } finally {
+      await store.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
   function browser(prefix = '/api') {
     let cookie = ''
@@ -45,23 +65,40 @@ async function fixture(t: TestContext) {
       }
       const text = await result.text()
       assert.equal(result.status, status, path + ' ' + text.slice(0, 120))
-      return result.headers.get('content-type')?.includes('application/json') ? JSON.parse(text) : text
+      if (!result.headers.get('content-type')?.includes('application/json')) return text
+      const data = JSON.parse(text)
+      if (status === 201 && path === '/signup') accounts.add(data.id)
+      if (status === 200 && (path === '/demo/start' || path === '/start')) accounts.add(data.account.id)
+      return data
     }
   }
   async function builderWithPlans() {
     const client = browser()
     const builder = await client('/signup', account(), 201)
     const site = await client('/communities', { ...community, advisor: 'Sales team' }, 201)
-    store.addSamples(builder.id, site.id, null)
+    await store.addSamples(builder.id, site.id, null)
     const workspace: Workspace = await client('/workspace')
     return { client, workspace }
   }
-  return { store, browser, builderWithPlans, dir, origin }
+  return { store, browser, builderWithPlans, dir, origin, files }
 }
 
 const community = { name: 'Oak Grove', location: 'Tempe, AZ', advisor: 'Jamie', hosted: true,
   faqs: [{ question: 'Is a patio included?', answer: 'A covered patio is standard.' }] }
 const account = () => ({ email: randomUUID() + '@example.test', company: 'Example', password: randomUUID() })
+
+test('private Storage retries transient reads and never replays a denied read or a write', async t => {
+  const responses = [503, 200, 403, 503]
+  const fetch = t.mock.method(globalThis, 'fetch', async () =>
+    new Response('{}', { status: responses.shift() }))
+  const storage = new SupabaseFiles('https://storage.example.test', 'test')
+  assert.equal((await storage.read('drawing.jpg')).toString(), '{}')
+  assert.equal(fetch.mock.callCount(), 2)
+  await assert.rejects(storage.read('denied.jpg'), /403/)
+  assert.equal(fetch.mock.callCount(), 3)
+  await assert.rejects(storage.put('drawing.jpg', Buffer.from('drawing'), 'image/jpeg'), /503/)
+  assert.equal(fetch.mock.callCount(), 4)
+})
 
 test('builder sign-in, private intake, revision round, reuse and revocable sharing', async t => {
   const { browser, store, dir, origin } = await fixture(t)
@@ -76,9 +113,35 @@ test('builder sign-in, private intake, revision round, reuse and revocable shari
   const { id } = await owner('/communities', community, 201)
   const intake = '/communities/' + id + '/sources?name=home.pdf'
   const pdf = Buffer.from('%PDF-1.5\n%local test fixture\n%%EOF')
+  const uploads = '/communities/' + id + '/uploads'
+  await guest(uploads, { size: pdf.length }, 401)
+  await other(uploads, { size: pdf.length }, 404)
+  await owner(uploads, { size: 40 * 1024 * 1024 + 1 }, 400)
+  const stale = await owner(uploads, { size: pdf.length }, store.storage && process.env.VERCEL ? 409 : 200)
+  assert.ok(!stale.uploadUrl, 'A tab without version support must not use a staging slot')
+  const request = { size: pdf.length, versioned: true }
+  const ticket = await owner(uploads, request)
+  const receipt: { uploadId: string; version?: string } = { uploadId: ticket.uploadId }
+  if (store.storage) {
+    assert.equal(new URL(ticket.uploadUrl).origin, store.storage.origin)
+    const tickets = await Promise.all(Array.from({ length: 5 }, () => owner(uploads, request)))
+    const paths = new Set(tickets.map(item => new URL(item.uploadUrl).pathname))
+    assert.ok(paths.size <= 4, 'Outstanding tickets must target at most four staging paths per builder')
+    const uploaded = await fetch(ticket.uploadUrl, { method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, body: pdf })
+    assert.equal(uploaded.status, 200)
+    receipt.version = (await uploaded.json()).version
+    assert.ok(receipt.version)
+    await owner(intake, { ...receipt, version: randomUUID() }, 404)
+    await other(intake, receipt, 404)
+    const otherSite = await other('/communities', community, 201)
+    await other('/communities/' + otherSite.id + '/sources', receipt, 404)
+  } else {
+    assert.equal(ticket.uploadUrl, null)
+  }
   await other(intake, pdf, 404)
   await owner(intake, Buffer.from('hello'), 400)
-  const source = await owner(intake, pdf, 201)
+  const source = await owner(intake, store.storage ? receipt : pdf, 201)
+  if (store.storage) await owner(intake, receipt, 404)
   await owner(intake, pdf, 409)
   assert.equal(await owner('/sources/' + source.id), pdf.toString())
   await other('/sources/' + source.id, undefined, 404)
@@ -88,7 +151,7 @@ test('builder sign-in, private intake, revision round, reuse and revocable shari
   for (const image of ['plan.webp','doll.webp']) {
     writeFileSync(join(dir, image), readFileSync(join(root, 'public/images/heights-22.webp')))
   }
-  const plan = stage(store, source.id, dir)
+  const plan = await stage(store, source.id, dir)
   const route = '/plans/' + plan
   const expectedImage = readFileSync(join(dir, 'plan.webp'))
   assert.deepEqual(await owner(route + '/plan'), expectedImage)
@@ -103,7 +166,7 @@ test('builder sign-in, private intake, revision round, reuse and revocable shari
   await owner(route + '/review', { decision: 'changes', feedback: 'Update the porch.' })
   writeFileSync(join(dir, 'plan.json'), JSON.stringify({ ...details, replace: plan }))
   writeFileSync(join(dir, 'tour.html'), '<html>Updated</html>')
-  assert.equal(stage(store, source.id, dir), plan)
+  assert.equal(await stage(store, source.id, dir), plan)
   await other(route + '/review', { decision: 'approved' }, 404)
   await owner(route + '/review', { decision: 'approved' })
   assert.equal(await owner(route + '/download'), '<html>Updated</html>')
@@ -141,6 +204,7 @@ test('sample sessions can browse tours but cannot manage communities, plans, dow
   await visitor('/communities/' + current.id + '/plans', { id: sample.plans[0].id }, 401)
   await visitor('/demo/communities', community, 403)
   await visitor(route, { ...current, hosted: false }, 403, 'PUT')
+  await visitor(route + '/uploads', { size: pdf.length }, 403)
   await visitor(route + '/sources', pdf, 403)
   await visitor(route + '/sources', { url: 'https://example.test/project' }, 403)
   await visitor(route + '/plans', { id: sample.plans[0].id }, 403)
@@ -155,7 +219,7 @@ test('sample sessions can browse tours but cannot manage communities, plans, dow
   assert.deepEqual(await visitor('/demo/start', {}), sample)
 
   // A sample session created before the restriction can already have its own submissions.
-  const source = saveSource(store, sample.account.id, current.id, { file: pdf, title: 'Earlier plan', links: [] })
+  const source = await saveSource(store, sample.account.id, current.id, { file: pdf, title: 'Earlier plan', links: [] })
   await visitor('/demo/sources/' + source.id, undefined, 403)
   await visitor('/demo/vision/' + source.id, {}, 403)
   await visitor('/demo/vision/' + source.id, { scope: 'submission', revision: 1, notes: 'Test' }, 403, 'PUT')
@@ -189,11 +253,11 @@ test('sample showroom provides a fixed buyer chat per session and a read-only in
   assert.equal((await sample('/workspace')).leads[0].status, 'New')
   assert.equal((await other('/workspace')).leads.length, 0)
 
-  const source = saveSource(store, first.account.id, showroom.id, { file: Buffer.from('test'), title: 'Legacy', links: [] })
-  const imported = store.insertPlan(first.account.id, showroom.id, source.id, 'legacy', {
+  const source = await saveSource(store, first.account.id, showroom.id, { file: Buffer.from('test'), title: 'Legacy', links: [] })
+  const imported = await store.insertPlan(first.account.id, showroom.id, source.id, 'legacy', {
     name: 'Old import', sqft: 1500, beds: 2, baths: 2, rooms: []
   })
-  store.run("UPDATE plans SET status='approved' WHERE id=?", imported)
+  await store.run("UPDATE planstead.plans SET status='approved' WHERE id=?", imported)
   assert.equal((await sample('/start?view=showroom', {})).sampleToken, undefined)
   assert.equal((await buyer(link)).plans.length, 7)
 })
@@ -223,7 +287,7 @@ test('builder shortlists, after-hours answers and private lead handoff', async t
   assert.match((await buyer(pair + '/ask', { id: flat6.id, question: 'Is the kitchen included?' })).source, /29/)
   assert.equal((await buyer(link + '/ask', { id: a.id, question: 'What is the price?' })).source, null)
   await buyer(link + '/ask', { id: c.id, question: 'Which way does it face?' }, 404)
-  store.run('UPDATE usage SET answers=500')
+  await store.run('UPDATE planstead.usage SET answers=500 WHERE community_id=?', first.communities[0].id)
   assert.equal((await buyer(link + '/ask', { id: b.id, question: 'How big is the kitchen?' })).source, null)
   const lead = { name: 'Taylor', email: 'taylor@example.test', message: 'May I visit?', consent: true }
   await buyer(link + '/contact', { ...lead, consent: false }, 400)
@@ -243,19 +307,19 @@ test('builder shortlists, after-hours answers and private lead handoff', async t
 })
 
 test('existing sample QR codes keep their plans and custom contacts through the rename', async t => {
-  const { browser, store, dir } = await fixture(t)
+  const { browser, store, dir } = await fixture(t, false)
   const sample = browser('/api/demo')
   const buyer = browser()
   const { communities, plans } = await sample('/start', {}) as Workspace
   const ids = [plans[0].id]
   const original = token(), custom = token()
   for (const [key, advisor] of [[original, 'Palma sales team'], [custom, 'Jamie']]) {
-    store.run('INSERT INTO shortlists VALUES(?,?,?,?,?)', key, communities[0].id, advisor, JSON.stringify(ids), Date.now())
+    await store.run('INSERT INTO planstead.shortlists VALUES(?,?,?,?,?)', key, communities[0].id, advisor, JSON.stringify(ids), Date.now())
   }
   const builder = browser()
   await builder('/signup', { ...account(), company: 'Myscape' }, 201)
   await builder('/communities', { ...community, name: 'Myscape Palma' }, 201)
-  store.db.exec(`
+  store.sqlite!.exec(`
     UPDATE accounts SET company='Myscape' WHERE email IS NULL;
     UPDATE communities SET name='Myscape Palma',advisor='Palma sales team'
       WHERE account_id IN (SELECT id FROM accounts WHERE email IS NULL);
@@ -263,7 +327,7 @@ test('existing sample QR codes keep their plans and custom contacts through the 
     PRAGMA user_version=0;
   `)
   const upgraded = new Store(dir)
-  upgraded.db.close()
+  await upgraded.close()
 
   const link = '/s/' + original
   const saved = await buyer(link)
@@ -327,14 +391,14 @@ test('a retry recovers private sheets and never enables 3D based on the design n
   const save = (sheets: Buffer[]) => saveSource(store, builder.id, id, {
     file: null, links: [], title: aspen, designs: [{ listing: newberry, sheets }]
   })
-  const source = save([])
+  const source = await save([])
   const design = (await owner('/workspace')).sources[0].designs[0]
   const path = '/designs/' + design.id
   assert.equal(design.hasDrawings, false)
   await owner(path + '/floors/1', undefined, 404)
   const sheets = [Buffer.from('first'), Buffer.from('second')]
-  assert.equal(save(sheets).id, source.id)
-  save([])
+  assert.equal((await save(sheets)).id, source.id)
+  await save([])
   const { sources } = await owner('/workspace') as Workspace
   assert.equal(sources.length, 1)
   assert.deepEqual(sources[0].designs, [{ ...design, hasDrawings: true, convertible: false }])
@@ -398,7 +462,7 @@ test('PDF drafts require review, exact plan assignment, approval and the source 
     writeFileSync(join(dir, 'plan.json'), JSON.stringify({ name, sqft: 2050, beds: 3, baths: 2 }))
     return stage(store, source.id, dir)
   }
-  const plan = stagePlan('The Ash'), sibling = stagePlan('The Oak')
+  const plan = await stagePlan('The Ash'), sibling = await stagePlan('The Oak')
   const edit = { notes: verified, scope: plan, revision: draft.revision }
   await other(review, edit, 404, 'PUT')
   await owner(review, { ...edit, scope: randomUUID() }, 404, 'PUT')
@@ -435,7 +499,7 @@ test('changed drawings invalidate prior reviews and a failed read is retryable',
     file: null, links: [], title: aspen,
     designs: [{ listing: newberry, sheets: [Buffer.from(version), Buffer.from('upstairs')] }]
   })
-  save('v1')
+  await save('v1')
   const review = '/vision/' + (await owner('/workspace')).sources[0].designs[0].id
   const seen: string[] = []
   store.gemini = {
@@ -452,9 +516,9 @@ test('changed drawings invalidate prior reviews and a failed read is retryable',
   await owner(review, {}, 422)
   const draft = await owner(review, {})
   await owner(review, { revision: draft.revision, notes: 'Entry', scope: 'submission' }, 200, 'PUT')
-  save('v1')
+  await save('v1')
   assert.equal((await owner(review, {})).notes.submission, 'Entry')
-  save('v2')
+  await save('v2')
   assert.deepEqual((await owner(review, {})).notes, {})
   assert.deepEqual(seen, ['v1','v1','v1','v2'])
 })
@@ -565,7 +629,7 @@ test('widget scopes framing, messages, consent and advisor handoff to the right 
 // Opt in to the live builder site so offline test runs don't depend on third-party content.
 test('Aspen Ridge live import, concurrent conversion, review and approved download',
   { skip: process.env.PLANSTEAD_LIVE_TESTS !== '1' }, async t => {
-    const { browser, dir } = await fixture(t)
+    const { browser, dir, files } = await fixture(t)
     const owner = browser(), other = browser()
     const credentials = account()
     await owner('/signup', credentials, 201)
@@ -593,7 +657,8 @@ test('Aspen Ridge live import, concurrent conversion, review and approved downlo
     await other(convert, {}, 404)
     const [a, b] = await Promise.all([owner(convert, {}), owner(convert, {})])
     assert.equal(a.id, b.id)
-    assert.equal(readdirSync(join(dir, 'models')).length, 1)
+    if (supabase) assert.equal([...files].filter(path => path.startsWith('models/')).length, 3)
+    else assert.equal(readdirSync(join(dir, 'models')).length, 1)
     const workspace = await owner('/workspace') as Workspace
     assert.equal(workspace.plans.length, 1)
     assert.equal(workspace.plans[0].status, 'preview')

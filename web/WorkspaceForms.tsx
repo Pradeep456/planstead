@@ -3,7 +3,7 @@ import { ArrowRight, CheckCircle2, CloudUpload, FileText, Library, Link2, Plus, 
 import type { BuilderPlan, Community, FAQ } from '../shared.ts'
 import { maxPdfBytes, monthlyPrice, monthlyQuestions } from '../shared.ts'
 import { Alert, Modal, ModelNotes, Summary, Tour } from './ui'
-import { api, useAction } from './api'
+import { api, uploadPdf, useAction } from './api'
 import { DrawingNotes } from './Vision'
 
 export function CommunityForm({ current, path, saved }: {
@@ -81,7 +81,7 @@ export function AddPlan({ path, existing, close, finish }: {
       if (mode === 'pdf' && (!file || file.size > maxPdfBytes)) throw new Error('Choose a PDF up to 40 MB.')
       const destination = path + '/sources' + (mode === 'pdf' ? '?name=' + encodeURIComponent(file!.name) : '')
       const result = await api<{ matched: boolean; links: number; designs: number; convertible: number }>(
-        destination, mode === 'pdf' ? file : { url })
+        destination, mode === 'pdf' ? await uploadPdf(path, file!) : { url })
       if (result.matched) await finish('plans', 'Your brochure matches seven existing models. Review the previews below.')
       else if (result.designs) {
         const count = result.designs + (result.designs === 1 ? ' floor plan.' : ' floor plans.')

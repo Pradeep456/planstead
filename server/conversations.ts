@@ -15,13 +15,13 @@ const ask = z.object({
   showroom: z.boolean().optional()
 })
 type Share = { communityId: string; data: Collection; faqs: FAQ[]; website: boolean }
-type Resolve = (key: string) => Share
+type Resolve = (key: string) => Promise<Share>
 
 // The link is shared by a whole household or website. Only a browser holding
 // the separate visitor credential can resume an individual conversation.
-export function verifySession(store: Store, key: string, session: ChatSession) {
-  const row = store.get<{ token: string; visitor: string }>(
-    'SELECT token,visitor_hash AS visitor FROM conversations WHERE id=?', session.conversationId)
+export async function verifySession(store: Store, key: string, session: ChatSession) {
+  const row = await store.get<{ token: string; visitor: string }>(
+    'SELECT token,visitor_hash AS visitor FROM planstead.conversations WHERE id=?', session.conversationId)
   if (row && (row.token !== key || row.visitor !== digest(session.visitor))) {
     throw new Problem(404, 'This conversation is unavailable.')
   }
@@ -30,8 +30,8 @@ export function verifySession(store: Store, key: string, session: ChatSession) {
 
 function history(store: Store, conversationId: string) {
   return store.all<Turn>(
-    `SELECT id,plan_id AS planId,plan_name AS planName,question,answer AS text,source,engine,created_at AS createdAt
-     FROM turns WHERE conversation_id=? ORDER BY rowid`, conversationId)
+    `SELECT id,plan_id AS "planId",plan_name AS "planName",question,answer AS text,source,engine,created_at AS "createdAt"
+     FROM planstead.turns WHERE conversation_id=? ORDER BY rowid`, conversationId)
 }
 
 const paused = {
@@ -39,49 +39,53 @@ const paused = {
   engine: 'limit' as const, source: null
 }
 
-function consumeAnswer(store: Store, communityId: string) {
-  return store.run(
-    `INSERT INTO usage VALUES(?,?,1) ON CONFLICT(community_id,month) DO UPDATE
-     SET answers=answers+1 WHERE answers<?`, communityId, month(), monthlyQuestions).changes
+async function consumeAnswer(store: Store, communityId: string) {
+  const result = await store.run(
+    `INSERT INTO planstead.usage VALUES(?,?,1) ON CONFLICT(community_id,month) DO UPDATE
+     SET answers=usage.answers+1 WHERE usage.answers<?`, communityId, month(), monthlyQuestions)
+  return result.changes
 }
 
 async function answer(store: Store, key: string, input: z.infer<typeof ask>, resolve: Resolve): Promise<Turn> {
   const { session, id, question, turnId } = input
   const { conversationId, visitor } = session
-  const { communityId, data, faqs, website } = resolve(key)
+  const { communityId, data, faqs, website } = await resolve(key)
   const plan = required(data.plans.find(p => p.id === id))
-  const previous = verifySession(store, key, session) ? history(store, conversationId) : []
+  const previous = await verifySession(store, key, session) ? await history(store, conversationId) : []
   const existing = previous.find(turn => turn.id === turnId)
   if (existing) {
     if (existing.planId !== id || existing.question !== question) throw new Problem(409, 'This message ID is in use.')
     return existing
   }
   if (previous.length >= 100) throw new Problem(409, 'Start a new chat to ask more questions.')
-  const used = store.get<{answers: number}>(
-    'SELECT answers FROM usage WHERE community_id=? AND month=?', communityId, month())
-  const notes = store.drawingNotes(communityId, id)
+  const used = await store.get<{answers: number}>(
+    'SELECT answers FROM planstead.usage WHERE community_id=? AND month=?', communityId, month())
+  const notes = await store.drawingNotes(communityId, id)
   const reply = (used?.answers || 0) >= monthlyQuestions ? paused :
     await respond(store.gemini, data, plan, faqs, notes, previous, question)
-  return store.transaction(() => {
+  return store.transaction(async () => {
+    await store.lock('conversation:' + conversationId)
+    await store.lock('community:' + communityId)
     // A builder can suspend hosting, change the approved facts or revoke
     // an installation while the model is answering.
-    const fresh = resolve(key)
+    const fresh = await resolve(key)
     if (JSON.stringify([fresh.data, fresh.faqs]) !== JSON.stringify([data, faqs]) ||
-        store.drawingNotes(communityId, id) !== notes) {
+        await store.drawingNotes(communityId, id) !== notes) {
       throw new Problem(409, 'The plan information changed. Please reload and ask again.')
     }
-    if (!verifySession(store, key, session)) {
-      store.run('INSERT INTO conversations(id,token,visitor_hash,channel) VALUES(?,?,?,?)',
+    if (!await verifySession(store, key, session)) {
+      await store.run('INSERT INTO planstead.conversations(id,token,visitor_hash,channel) VALUES(?,?,?,?)',
         conversationId, key, digest(visitor), website ? 'Website' : input.showroom ? 'Showroom' : 'Buyer link')
     } else {
-      const current = history(store, conversationId)
+      const current = await history(store, conversationId)
       const duplicate = current.find(turn => turn.id === turnId)
       if (duplicate && duplicate.question === question && duplicate.planId === id) return duplicate
       if (current.length !== previous.length) throw new Problem(409, 'This conversation changed. Please reopen it.')
     }
-    const result = reply.source && !consumeAnswer(store, communityId) ? paused : reply
+    const result = reply.source && !await consumeAnswer(store, communityId) ? paused : reply
     const createdAt = Date.now()
-    store.run('INSERT INTO turns VALUES(?,?,?,?,?,?,?,?,?)',
+    await store.run(`INSERT INTO planstead.turns(conversation_id,id,plan_id,plan_name,question,answer,source,engine,created_at)
+                     VALUES(?,?,?,?,?,?,?,?,?)`,
       conversationId, turnId, id, plan.name, question, result.text, result.source, result.engine, createdAt)
     return { ...result, id: turnId, planId: id, planName: plan.name, question, createdAt }
   })
@@ -101,18 +105,18 @@ export function chatRoutes(router: Router, store: Store, resolve: Resolve) {
     res.json(await promise)
   })
 
-  router.post('/s/:key/history', (req, res) => {
+  router.post('/s/:key/history', async (req, res) => {
     const session = chatSession.parse(req.body)
-    resolve(req.params.key)
-    const found = verifySession(store, req.params.key, session)
-    res.json(found ? history(store, session.conversationId) : [])
+    await resolve(req.params.key)
+    const found = await verifySession(store, req.params.key, session)
+    res.json(found ? await history(store, session.conversationId) : [])
   })
 
-  router.get('/conversations/:id', (req, res) => {
-    const owner = signedIn(store, req).id
-    required(store.get(
-      `SELECT 1 FROM conversations v JOIN shortlists s ON s.token=v.token
-       JOIN communities c ON c.id=s.community_id WHERE v.id=? AND c.account_id=?`, req.params.id, owner))
-    res.json(history(store, req.params.id))
+  router.get('/conversations/:id', async (req, res) => {
+    const owner = (await signedIn(store, req)).id
+    required(await store.get(
+      `SELECT 1 FROM planstead.conversations v JOIN planstead.shortlists s ON s.token=v.token
+       JOIN planstead.communities c ON c.id=s.community_id WHERE v.id=? AND c.account_id=?`, req.params.id, owner))
+    res.json(await history(store, req.params.id))
   })
 }
