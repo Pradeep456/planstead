@@ -1,6 +1,8 @@
 # Planstead
 
-Private pilot for walkable floor plans, personalized buyer shortlists and community sales inquiries. The server serves the built website and its API on the same origin. The package includes seven models under the fictional community name Planstead Heights.
+Planstead helps homebuilders turn floor plans into walkable 3D tours and share them with buyers through QR links, chat and follow-up requests.
+
+The private pilot includes personalized buyer shortlists and community sales inquiries. The server serves the built website and its API on the same origin. The package includes seven models under the fictional community name Planstead Heights.
 
 ## Run the site
 
