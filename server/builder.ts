@@ -113,6 +113,12 @@ export function builderRoutes(router: Router, store: Store) {
     const community = await store.community(owner, req.params.id)
     z.number().int().positive().max(maxPdfBytes).parse(req.body?.size)
     if (!store.storage) return res.json({ uploadUrl: null })
+    // Older tabs can send the original PDF directly to a standalone server.
+    // On Vercel, request a refresh before issuing a URL they cannot finalize.
+    if (req.body.versioned !== true) {
+      if (process.env.VERCEL) throw new Problem(409, 'Refresh your dashboard before uploading a PDF.')
+      return res.json({ uploadUrl: null })
+    }
     const ticket = await store.storage.uploadUrl(owner)
     if (!ticket) throw new Problem(429, 'Four PDF uploads are pending. Finish an upload or try again later.')
     res.json({ uploadId: digest(community.id + ticket.path), uploadUrl: ticket.uploadUrl })

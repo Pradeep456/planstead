@@ -13,7 +13,7 @@ export const rootFor = (demo: boolean) => demo ? '/demo' : ''
 
 export async function uploadPdf(community: string, file: File) {
   const ticket = await api<{ uploadUrl: string | null; uploadId?: string }>(
-    community + '/uploads', { size: file.size })
+    community + '/uploads', { size: file.size, versioned: true })
   if (!ticket.uploadUrl) return file
   const response = await fetch(ticket.uploadUrl, {
     method: 'PUT', credentials: 'omit', headers: { 'Content-Type': 'application/pdf' }, body: file

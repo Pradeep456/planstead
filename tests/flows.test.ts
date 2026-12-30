@@ -117,11 +117,14 @@ test('builder sign-in, private intake, revision round, reuse and revocable shari
   await guest(uploads, { size: pdf.length }, 401)
   await other(uploads, { size: pdf.length }, 404)
   await owner(uploads, { size: 40 * 1024 * 1024 + 1 }, 400)
-  const ticket = await owner(uploads, { size: pdf.length })
+  const stale = await owner(uploads, { size: pdf.length }, store.storage && process.env.VERCEL ? 409 : 200)
+  assert.ok(!stale.uploadUrl, 'A tab without version support must not use a staging slot')
+  const request = { size: pdf.length, versioned: true }
+  const ticket = await owner(uploads, request)
   const receipt: { uploadId: string; version?: string } = { uploadId: ticket.uploadId }
   if (store.storage) {
     assert.equal(new URL(ticket.uploadUrl).origin, store.storage.origin)
-    const tickets = await Promise.all(Array.from({ length: 5 }, () => owner(uploads, { size: pdf.length })))
+    const tickets = await Promise.all(Array.from({ length: 5 }, () => owner(uploads, request)))
     const paths = new Set(tickets.map(item => new URL(item.uploadUrl).pathname))
     assert.ok(paths.size <= 4, 'Outstanding tickets must target at most four staging paths per builder')
     const uploaded = await fetch(ticket.uploadUrl, { method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, body: pdf })
