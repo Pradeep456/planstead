@@ -1,0 +1,102 @@
+.modal.chat-modal { width: min(540px, 100% - 16px); overflow: hidden; }
+.chat-modal .modal-inner, .chat-frame {
+  display: flex;
+  flex-direction: column;
+  height: min(740px, 100dvh - 42px);
+  padding: 0;
+}
+.chat-modal .modal-head { padding: 18px 24px; }
+.chat-frame { height: 100dvh; background: white; }
+.frame-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--forest);
+  color: #fff;
+  padding: 15px 18px;
+}
+.frame-heading h1 { font-size: 30px; overflow-wrap: anywhere; }
+.frame-heading small { color: #c8d7c7; font-weight: 500; }
+.frame-heading .icon:hover { background: #fff2; }
+.chat-frame > p { margin: 15px; }
+.chat, .exchange, .chat-compose { display: flex; flex-direction: column; gap: 12px; }
+.chat { flex: 1; min-height: 0; gap: 0; }
+.chat-controls { display: flex; gap: 10px; align-items: center; padding: 10px 18px; border-top: 1px solid var(--line); }
+.chat-controls fieldset, .chat-controls strong { flex: 1; min-width: 0; }
+.chat-controls strong { font-size: 15px; overflow-wrap: anywhere; }
+.chat-controls .link-btn { white-space: nowrap; gap: 4px; font-size: 13px; }
+.chat-controls .select select { font-size: 14px; padding: 9px 32px 9px 10px; }
+.chat-controls .select svg { right: 9px; }
+.chat-log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 18px;
+  background: var(--paper);
+  border-block: 1px solid var(--line);
+  scrollbar-width: thin;
+}
+.chat-log > * + *, .exchange + .exchange { margin-top: 16px; }
+.bubble {
+  font-size: 15px;
+  padding: 12px 15px;
+  width: fit-content;
+  max-width: 93%;
+  border-radius: 16px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.bubble small { display: block; font-size: 12px; line-height: 1.4; }
+.bubble.answer { background: white; border: 1px solid var(--line); border-bottom-left-radius: 3px; }
+.bubble.answer small { margin-top: 7px; }
+.bubble.buyer-question { background: var(--forest); color: white; margin-left: auto; border-bottom-right-radius: 3px; }
+.buyer-question small { color: #c8d7c7; margin-bottom: 3px; }
+.chat-log .pills { gap: 7px; }
+.chat-log .suggestion { background: transparent; color: var(--forest); border: 1px solid #b3bdb4; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.chat-log .suggestion:hover { background: #e6ece4; }
+.chat-compose { padding: 14px 18px 9px; align-items: center; gap: 6px; }
+.chat-compose form { width: 100%; display: flex; gap: 8px; }
+.chat-compose .copy-row .btn { width: 46px; height: 46px; padding: 0; flex-shrink: 0; border-radius: 50%; }
+.chat-compose > button { max-width: 100%; overflow-wrap: anywhere; }
+.widget-setup { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, .96fr); gap: 32px; align-items: start; max-width: 1080px; }
+.widget-setup p { margin-top: 6px; color: var(--muted); font-size: 14px; }
+.widget-setup legend { margin-bottom: 8px; font-weight: 550; font-size: 14px; }
+.installation { border-top: 1px solid var(--line); padding-top: 20px; overflow-wrap: anywhere; }
+.installation textarea { font: 13px/1.5 monospace; color: var(--forest); background: var(--paper); }
+.widget-preview { padding: 24px; border-radius: 18px; background: #eaece4; }
+.widget-preview h3 { margin-top: 8px; }
+.widget-preview iframe { display: block; width: 100%; margin: 16px auto 0; height: 620px; border-radius: 18px; border: none; }
+.inbox-threads { max-width: 840px; }
+.inbox-threads .surface { padding: 0; max-height: 440px; overflow: auto; }
+.thread { display: flex; align-items: center; gap: 16px; padding: 16px 20px; width: 100%; text-align: left; }
+.thread + .thread { border-top: 1px solid var(--line); }
+.thread:hover { background: var(--paper); }
+.thread span, .thread strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 15px; }
+.thread > small { color: var(--forest); }
+.follow-ups { margin: 28px 0 16px; }
+@media (max-width: 930px) {
+  .section-tabs { gap: 16px; }
+  .section-tabs button > svg { display: none; }
+  .widget-setup { grid-template-columns: minmax(0, 1fr); }
+  .widget-preview { padding: 12px; }
+  .widget-preview iframe { max-width: 410px; }
+}
+@media (max-width: 680px) {
+  .section-tabs { gap: 7px; }
+  .thread { padding: 12px; gap: 8px; }
+  .thread > svg { display: none; }
+  .thread small { font-size: 12px; }
+}
+@media (max-width: 420px) {
+  .chat-controls { padding: 8px 12px; }
+  .chat-controls .link-btn svg { display: none; }
+  .chat-log { padding: 12px; }
+  .chat-compose { padding-inline: 12px; }
+}
+@media (max-height: 550px) {
+  .chat-frame .frame-heading, .chat-modal .modal-head { padding-block: 4px; }
+  .frame-heading small { display: none; }
+  .chat-controls, .chat-compose { padding-block: 3px; }
+}
