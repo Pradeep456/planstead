@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ArrowUpRight, Box, Check, FileSearch, LoaderCircle, ScanLine } from 'lucide-react'
-import { drawingPrefix, layoutKey, modelNotes, roomLines, type BuilderPlan, type Design, type ReadyLayout,
+import { drawingPrefix, layoutKey, modelNotes, roomLines, withoutSupersededDrafts, type BuilderPlan, type Design, type ReadyLayout,
   type Review, type Source, type Workspace } from '../shared.ts'
 import { api, useAction } from './api'
 import { Alert, Modal } from './ui'
@@ -53,7 +53,8 @@ function ReviewEditor({ path, source, design, workspace, convert, prepare, refre
     setSaved('')
   }
   function include(lines: string[]) {
-    update([...new Set([...notes.split('\n'), ...lines])].filter(Boolean).join('\n'))
+    const combined = [...new Set([...notes.split('\n'), ...lines])].filter(Boolean).join('\n')
+    update(newLayout ? withoutSupersededDrafts(floor, combined) : combined)
   }
   function save(text: string, startTour = false) {
     void action.run(async () => {

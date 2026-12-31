@@ -17,7 +17,7 @@ import { SupabaseFiles } from '../server/storage.ts'
 import { stage } from '../server/files.ts'
 import { discoverLinks, projectUrl, publicAddress } from '../server/intake.ts'
 import { getSession } from '../web/chatSession.ts'
-import { layoutKey, roomLines, type PlanReading, type Workspace } from '../shared.ts'
+import { layoutKey, roomLines, withoutSupersededDrafts, type PlanReading, type Workspace } from '../shared.ts'
 import { distinctRooms, readyLayouts, verifiedDrawing } from '../server/pdfReview.ts'
 import { renderSheet } from '../server/model/pdfSheet.ts'
 import { dimensionsInFeet, distinguishesVariant } from '../server/model/dimensions.ts'
@@ -606,6 +606,15 @@ test('same-title variants require a distinct measurement after normalizing units
   assert.ok(!distinguishesVariant(size, size, 'unknown 10'))
   assert.ok(!distinguishesVariant(size, '10 by 14 ft', size))
   assert.ok(distinguishesVariant('6′6″/4′3″ × 21′5″', '6.5/4.25 by 21 ft 5 in', '6.5/4.25 by 18 ft 5 in'))
+})
+
+test('restoring rooms keeps the corrected size in both the model and buyer notes', () => {
+  const drawing = layouts.levels[0]
+  const [living, bedroom] = roomLines(drawing)
+  const correction = living.replace("10'", "12'")
+  const combined = [correction, 'Entry faces west.', living, bedroom].join('\n')
+  assert.equal(withoutSupersededDrafts(drawing, combined), [correction, 'Entry faces west.', bedroom].join('\n'))
+  assert.deepEqual(verifiedDrawing(drawing, combined).rooms.map(r => r.value), ["12' x 19'6\"", "10' x 19'6\""])
 })
 
 test('repeated room names keep their own measurements, even if one row was removed', () => {

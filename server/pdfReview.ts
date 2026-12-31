@@ -1,4 +1,4 @@
-import { drawingPrefix, layoutKey, roomLines, type Drawing, type PlanReading, type Review } from '../shared.ts'
+import { drawingPrefix, layoutKey, roomLines, withoutSupersededDrafts, type Drawing, type PlanReading, type Review } from '../shared.ts'
 
 // Earlier dashboards saved every PDF selection under "submission". Recover a
 // selection only when every line identifies the same, unique drawing. Mixed or
@@ -41,7 +41,7 @@ export function distinctRooms(rooms: Drawing['rooms']) {
 // Only the room rows the builder kept can supply dimensions. Free-form
 // modeling instructions and removed measurements must stay out of buyer facts.
 export function verifiedDrawing(drawing: Drawing, notes: string): Drawing {
-  const lines = notes.split(/\r?\n/)
+  const lines = withoutSupersededDrafts(drawing, notes).split('\n').map(line => line.trim())
   // Older reviews can have identical labels. Match surviving original rows
   // first, then consume each edited row once, in drawing order.
   const original = roomLines(drawing).map(line => {

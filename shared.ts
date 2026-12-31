@@ -44,6 +44,23 @@ export function roomLines(drawing: Drawing) {
     (room.value ? ' measures ' + room.value : '') + '.')
 }
 
+// Restoring missing rooms must not put a draft measurement back beside a
+// correction. Older reviews can have two distinct rooms with the same name.
+export function withoutSupersededDrafts(drawing: Drawing, notes: string) {
+  const lines = notes.split(/\r?\n/)
+  const superseded = new Set<string>()
+  roomLines(drawing).forEach((draft, i) => {
+    const { label } = drawing.rooms[i]
+    if (drawing.rooms.some((room, j) => j !== i && room.label === label)) return
+    const name = drawingPrefix(drawing) + label
+    if (lines.some(line => line.trim() !== draft &&
+      (line.trim() === name + '.' || line.trim().startsWith(name + ' measures ')))) {
+      superseded.add(draft)
+    }
+  })
+  return lines.filter(line => !superseded.has(line.trim())).join('\n')
+}
+
 // These measurements are embedded in the offline tour and its floor plan.
 // Supplementary builder notes can be changed independently of that model.
 export function modelNotes(drawing: Drawing, notes: string) {

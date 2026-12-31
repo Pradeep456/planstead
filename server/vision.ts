@@ -1,6 +1,6 @@
 import type { Router } from 'express'
 import { z } from 'zod'
-import { drawingPrefix, layoutKey, modelNotes, type PlanReading, type Review } from '../shared.ts'
+import { drawingPrefix, layoutKey, modelNotes, withoutSupersededDrafts, type PlanReading, type Review } from '../shared.ts'
 import { distinctRooms, pdfNotes, verifiedDrawing } from './pdfReview.ts'
 import { pdfPreview } from './model/pdf.ts'
 import { savePreview } from './files.ts'
@@ -129,7 +129,7 @@ export async function convertLayout(store: Store, owner: string, id: string, ind
     selected.planId = plan
     // The existing plan-scoped notes feed review and buyer chat. Promote
     // only this selection and preserve the rest of the brochure's drafts.
-    current.notes[plan] = notes
+    current.notes[plan] = withoutSupersededDrafts(drawing, notes)
     delete current.notes[layoutKey(index)]
     const saved = await store.run(
       'UPDATE planstead.plan_reviews SET analysis=?,notes=?,revision=revision+1 WHERE target=? AND revision=?',
