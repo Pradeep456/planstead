@@ -599,6 +599,15 @@ test('PDF measurements share explicit units across axes and retain alternate wid
   assert.equal(dimensionsInFeet('3 x 4 m approx'), undefined)
 })
 
+test('fractional inches disambiguate variants without splitting an axis', () => {
+  for (const size of ['10′ 5 1/2″ × 12′', '10′-5-1/2″ × 12′', '10′5½″ × 12′', '10 ft 5 1/2 inches by 12 ft']) {
+    assert.ok(distinguishesVariant(size, '10′5.5″ × 12′', '10′5¼″ × 12′'))
+    assert.ok(!distinguishesVariant(size, size, '10′5.5″ × 12′'))
+  }
+  assert.deepEqual(dimensionsInFeet('6′ 1/2″/4′3″ × 21′5″'), [[6 + .5 / 12, 4.25], [21 + 5 / 12]])
+  assert.equal(dimensionsInFeet('10′ 5 1/0″ × 12′'), undefined)
+})
+
 test('same-title variants require a distinct measurement after normalizing units', () => {
   const size = '10 ft × 12 ft'
   assert.ok(distinguishesVariant(size, '10′ × 12′', '10 by 14 ft'))

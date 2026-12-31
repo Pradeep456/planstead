@@ -1,12 +1,23 @@
 const feetPerUnit = { ft: 1, in: 1 / 12, mm: 1 / 304.8, cm: 1 / 30.48, m: 1 / .3048 }
 type Unit = keyof typeof feetPerUnit
 
+// Resolve mixed inches (5 1/2", 5-1/2", 5½") before splitting alternate
+// widths. A slash between two complete measurements stays a separator.
+function decimalInches(size: string) {
+  return size.replace(/[¼½¾⅛⅜⅝⅞]/g, fraction => ' ' + fraction.normalize('NFKC'))
+    .replace(/(?:(\d+)[\s-]+)?(\d+)\s*[/⁄]\s*(\d+)\s*in\b/g, (_, whole, numerator, denominator) => {
+      const fraction = Number(numerator) / Number(denominator)
+      if (!(fraction > 0 && fraction < 1)) return 'invalid'
+      return (Number(whole || 0) + fraction) + ' in'
+    })
+}
+
 // Parse both axes together because a single trailing unit can apply to the
 // whole dimension. Preserve alternate widths and depths in printed order.
 export function dimensionsInFeet(size: string) {
-  const axes = size.toLowerCase().replace(/[’′']/g, ' ft ').replace(/[”″"]/g, ' in ')
+  const normalized = size.toLowerCase().replace(/[’′']/g, ' ft ').replace(/[”″"]/g, ' in ')
     .replace(/\b(?:feet|foot)\b/g, 'ft').replace(/\binch(?:es)?\b/g, 'in')
-    .split(/x|×|\bby\b/).map(axis => axis.split('/'))
+  const axes = decimalInches(normalized).split(/x|×|\bby\b/).map(axis => axis.split('/'))
   if (axes.length !== 2) return
   const parts = axes.flat().map(raw =>
     raw.trim().match(/^(\d+(?:\.\d+)?)\s*(?:(ft|in|mm|cm|m)(?:\s*-?\s*(\d+(?:\.\d+)?)\s*(?:in)?)?)?$/))
