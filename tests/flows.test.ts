@@ -8,12 +8,15 @@ import { tmpdir } from 'node:os'
 import { gunzipSync } from 'node:zlib'
 import type { AddressInfo } from 'node:net'
 import { parse } from 'parse5'
+import { Box3, Vector3 } from 'three'
 import { createApp } from '../server/app.ts'
 import { saveSource } from '../server/builder.ts'
 import { drawingUrls, listings } from '../server/catalog.ts'
 import { walkTest } from '../server/model/walk.ts'
 import { withRoutes } from '../server/model/guide.ts'
 import { applyEdits, propose, rebuild } from '../server/model/revise.ts'
+import { furnish } from '../server/model/viewer/furniture.ts'
+import { Shapes } from '../server/model/viewer/materials.ts'
 import type { Home } from '../server/model/types.ts'
 import { generationTimeout, Problem, Store, root, token } from '../server/store.ts'
 import { SupabaseFiles } from '../server/storage.ts'
@@ -832,6 +835,22 @@ test('pins select the actual furnishing or opening and reject misplaced or obstr
   assert.deepEqual(changed.floors[0].items.map(item => item[0]), ['rug'])
   assert.equal(changed.floors[0].walls.length, 5)
   assert.deepEqual(home, reviewHome())
+})
+
+test('shrinking a pinned toilet reduces its rendered width and depth by 20%', () => {
+  const home = reviewHome()
+  home.floors[0].items = [['toilet', 1, 1, 3.25, 3.5]]
+  const point = { level: 0, room: 0, pin: [2, 2] as [number, number] }
+  const shrink = propose(home, point, { kind: 'shrink', target: 0, other: 0, position: 0 })
+  function size(model: Home) {
+    const shapes = new Shapes()
+    furnish(shapes, model.floors[0])
+    return new Box3().setFromObject(shapes.group).getSize(new Vector3())
+  }
+  const before = size(home)
+  const after = size(applyEdits(home, [shrink]))
+  assert.ok(Math.abs(after.x / before.x - .8) < .001)
+  assert.ok(Math.abs(after.z / before.z - .8) < .001)
 })
 
 test('an upstairs edit appears in both thumbnails and the offline floor plan', async () => {
