@@ -190,8 +190,7 @@ export function applyEdits(home: Home, edits: Edit[]): Home {
 
 export async function rebuild(home: Home, edits: Edit[]) {
   const revised = applyEdits(home, edits)
-  const [floor] = revised.floors
-  const [plan, doll] = await Promise.all([thumbnail(floor, false), thumbnail(floor, true)])
+  const [plan, doll] = await Promise.all([thumbnail(revised.floors, false), thumbnail(revised.floors, true)])
   const compressed = await offlineTour(revised, plan)
   return { revised, files: { plan, doll, compressed } }
 }

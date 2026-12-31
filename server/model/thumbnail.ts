@@ -4,7 +4,19 @@ import { bounds } from './walk.ts'
 
 // Both builder thumbnails come from the actual model. Never copy a full
 // brochure page, nearby drawings, labels or private notes into tour assets.
-export function thumbnail(floor: Floor, cutaway: boolean) {
+export function thumbnail(floors: Floor[], cutaway: boolean) {
+  const height = floors.length > 1 ? 1016 : 960
+  const panels = floors.map((floor, index) => {
+    const left = 960 * index
+    const drawing = floorDrawing(floor, cutaway, left)
+    if (floors.length === 1) return drawing
+    return drawing + `<text x="${left + 480}" y="994" fill="#37443d" text-anchor="middle" font-size="32">Floor ${index + 1}</text>`
+  })
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${960 * floors.length}" height="${height}">${panels.join('')}</svg>`
+  return sharp(Buffer.from(svg)).flatten({ background: '#f9f8f4' }).webp({ quality: 92 }).toBuffer()
+}
+
+function floorDrawing(floor: Floor, cutaway: boolean, left: number) {
   const [, , width, depth] = bounds(floor)
   const rise = cutaway ? 3.2 : 0
   const project = (x: number, y: number, z: number) =>
@@ -35,7 +47,5 @@ export function thumbnail(floor: Floor, cutaway: boolean) {
   const order = (r: Rect) => r[3] + r[2] * .48
   for (const wall of floor.walls.toSorted((a, b) => order(a) - order(b))) panel(wall, '#37443d', rise)
   const view = [minX - 2, -rise - 2, width - minX + 4, maxY + rise + 4]
-  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="960" viewBox="' + view.join(' ') +
-    '">' + parts.join('') + '</svg>'
-  return sharp(Buffer.from(svg)).flatten({ background: '#f9f8f4' }).webp({ quality: 92 }).toBuffer()
+  return `<svg x="${left}" width="960" height="960" viewBox="${view.join(' ')}">${parts.join('')}</svg>`
 }

@@ -35,7 +35,7 @@ export async function pdfPreview(gemini: Gemini, pdf: Buffer, drawing: Drawing) 
     modelNote: identifier + drawing.reference + ' of the submitted PDF. This single-floor preview uses ' +
       'approximate scale, wall thickness, openings, room positions and furnishings, with 9 ft ceilings.'
   }
-  const [plan, doll] = await Promise.all([thumbnail(floor, false), thumbnail(floor, true)])
+  const [plan, doll] = await Promise.all([thumbnail([floor], false), thumbnail([floor], true)])
   const compressed = await offlineTour({ info, floors: [floor] }, plan)
   return { info, files: { plan, doll, compressed }, crop: sheet.box_2d }
 }

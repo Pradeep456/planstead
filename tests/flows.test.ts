@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { gunzipSync } from 'node:zlib'
 import type { AddressInfo } from 'node:net'
 import { parse } from 'parse5'
 import { createApp } from '../server/app.ts'
@@ -831,6 +832,19 @@ test('pins select the actual furnishing or opening and reject misplaced or obstr
   assert.deepEqual(changed.floors[0].items.map(item => item[0]), ['rug'])
   assert.equal(changed.floors[0].walls.length, 5)
   assert.deepEqual(home, reviewHome())
+})
+
+test('an upstairs edit appears in both thumbnails and the offline floor plan', async () => {
+  const home = reviewHome()
+  home.floors.push({ ...structuredClone(home.floors[0]), label: 'Second floor' })
+  const edit = propose(home, { level: 1, room: 0 }, { kind: 'stone', target: 0, other: 0, position: 0 })
+  const original = await rebuild(home, [])
+  const updated = await rebuild(home, [edit])
+  for (const key of ['plan', 'doll'] as const) {
+    assert.ok(!original.files[key].equals(updated.files[key]), key + ' must show the upstairs change')
+  }
+  const html = gunzipSync(updated.files.compressed).toString()
+  assert.ok(html.includes('data:image/webp;base64,' + updated.files.plan.toString('base64')))
 })
 
 test('a private builder discussion persists across sign-ins and generates only one comparable, gated revision', async t => {

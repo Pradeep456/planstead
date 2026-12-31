@@ -141,7 +141,7 @@ export function tourReviewRoutes(router: Router, store: Store) {
     const home = req.params.file === 'tour' ? await loadHome(store, asset, info) : undefined
     // Rebundle the builder viewer from the saved floor data. Even tours made
     // before in-scene comments existed can report a pin without a new upload.
-    const viewer = home && await offlineTour(home, await thumbnail(home.floors[0], false), true)
+    const viewer = home && await offlineTour(home, await thumbnail(home.floors, false), true)
     await sendAsset(store, req, res, asset, req.params.file, false, viewer)
   })
 
