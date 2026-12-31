@@ -110,11 +110,15 @@ function standaloneClaim(clause: string) {
   return text.charAt(0).toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? '' : '.')
 }
 
-// Even an explicitly located opening depends on the preceding claim when
-// its finish is described relative to that claim ("the same glass").
-function comparesMaterial(clause: string) {
-  return /\b(?:same|identical|match(?:es|ing)?)\b/i.test(clause) &&
-    (material.test(clause) || /\b(?:materials?|finishes|finish)\b/i.test(clause))
+// Check the finish independently of the subject: “This preview uses wood”
+// names its own finish, but “The preview uses that wood” refers back.
+function dependsOnFinish(clause: string) {
+  const finish = (text: string) => material.test(text) || /\b(?:materials?|finish(?:es)?)\b/i.test(text)
+  if (/\b(?:same|identical|match(?:es|ing)?)\b/i.test(clause)) return finish(clause)
+  for (const [, noun] of clause.matchAll(/\b(?:this|that|these|those|such|its|their)\s+(\w+)/gi)) {
+    if (finish(noun)) return true
+  }
+  return false
 }
 
 // "That doorway is wider in the preview" needs the previous sentence to
@@ -146,7 +150,7 @@ export function drawingReply(message: string, reply: string, openingNotes?: stri
     const continuation = continuesClaim(clause)
     // A removed doorway and the one in the saved notes may be different.
     // Keep dependent sentences with their subject, including pronoun chains.
-    if (omittedSubject && (continuation || comparesMaterial(clause))) return false
+    if (omittedSubject && (continuation || dependsOnFinish(clause))) return false
     if (drawingReference.test(clause)) aboutDrawing = true
     else if (previewReference.test(clause)) aboutDrawing = false
     else if (!continuation) aboutDrawing = drawingQuestion
