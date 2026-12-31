@@ -88,13 +88,16 @@ function sourceClaims(sentence: string) {
   return sentence.split(/(?<=[,;])\s+|\s+(?=(?:while|whereas|but|and|yet)\b)/i)
 }
 
-// Keep the last explicit source and opening for follow-on claims such as "It is glass."
+// A pronoun can continue the previous claim ("It is glass"). A new subject
+// uses the question's context: "the original" can mean a PDF or an earlier tour.
 function drawingReply(message: string, reply: string, openingNotes?: string) {
-  let aboutDrawing = drawingReference.test(message) || (!!openingNotes && !previewReference.test(message))
+  const drawingQuestion = drawingReference.test(message) || (!!openingNotes && !previewReference.test(message))
+  let aboutDrawing = drawingQuestion
   let aboutOpening = false
   return reply.split(/(?<=[.!?])\s+/).flatMap(sourceClaims).map(clause => {
     if (drawingReference.test(clause)) aboutDrawing = true
     else if (previewReference.test(clause)) aboutDrawing = false
+    else if (!/^(?:it|its|they|their|this|that|these|those)\b/i.test(clause)) aboutDrawing = drawingQuestion
     aboutOpening = openingReference.test(clause) || (aboutOpening && refersBack.test(clause))
     if (!aboutDrawing || clause.endsWith('?') || !material.test(clause)) return clause
     if (!aboutOpening && !openingReference.test(message)) return clause

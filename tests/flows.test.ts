@@ -776,6 +776,7 @@ test('a selected PDF layout creates one private preview and requires separate to
     ['Compare the door in the PDF and the preview.', 'The drawing notes a central doorway. The preview shows a sliding glass door.'],
     ['Does the door in the PDF match the preview?', 'The PDF notes a central doorway and the preview shows a sliding glass door.'],
     ['How does the preview door differ from the PDF?', 'The preview shows a sliding glass door but the drawing only marks a central doorway.'],
+    ['Compare the original and revised doors.', 'The revised preview has a solid partition. The original has a glass door.'],
     ['Compare the door materials in the PDF and model.', 'The drawing notes a doorway. The preview shows a slider. It is glass.']
   ])
   store.gemini = {
@@ -789,6 +790,9 @@ test('a selected PDF layout creates one private preview and requires separate to
       if (comparisons.has(message)) return { reply: comparisons.get(message), suggestions: [] }
       if (message === 'Do the PDF and the preview show the same door?') {
         return { reply: 'Both the PDF and the preview show a glass door.', suggestions: [] }
+      }
+      if (message === 'Does the preview match the original drawing?') {
+        return { reply: 'The preview has a doorway. The original shows a glass door.', suggestions: [] }
       }
       if (message === 'What is it made of?') return { reply: 'It is glass.', suggestions: [] }
       if (message === 'What is in the center of the drawing?') {
@@ -826,7 +830,13 @@ test('a selected PDF layout creates one private preview and requires separate to
   })
   assert.ok(shared.turns.at(-1).reply.includes(west.openings))
   assert.doesNotMatch(shared.turns.at(-1).reply, /glass/i)
-  await owner(route + '/review', { decision: 'approved', version: shared.version })
+  const original = await owner(route + '/revision/ask', {
+    version: shared.version, message: 'Does the preview match the original drawing?'
+  })
+  assert.match(original.turns.at(-1).reply, /The preview has a doorway\./)
+  assert.ok(original.turns.at(-1).reply.includes(west.openings))
+  assert.doesNotMatch(original.turns.at(-1).reply, /glass/i)
+  await owner(route + '/review', { decision: 'approved', version: original.version })
   const approved = await owner(review, {})
   await owner(review, { ...modeled, revision: approved.revision, notes: roomLines(west)[0] }, 409, 'PUT')
   assert.equal(await owner(route + '/download'), preview)
