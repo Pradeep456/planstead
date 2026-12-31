@@ -26,6 +26,7 @@ const sheet = z.object({
 
 const details = z.object({
   widthFeet: z.number().min(0).max(200),
+  courtyard: z.boolean(),
   entry: z.array(coordinate).max(2),
   points: z.array(z.object({
     room: z.number().int().min(1).max(45),
@@ -62,7 +63,10 @@ each axis, from top left. Give each room number in the request one interior poin
 exact numbered marker where available. Look closely at the numbers and match each space to the room
 schedule by name. Omit AC ledges, shafts, voids and unidentified spaces. Give entry [y,x] at the
 main entrance, or [] if not shown. Estimate widthFeet across all outer walls including balconies,
-using the printed room sizes. For up to 20 visible furnishings, especially beds, sofas, dining tables
+using the printed room sizes. Set courtyard=true if a horizontal line through the home crosses
+two separate wings with an outdoor gap in between, including a courtyard, an open-to-sky atrium or
+a U-shaped recess. Check the outline even when the gap is unlabeled. Exclude perimeter balconies,
+small service shafts and doorways. For up to 20 visible furnishings, especially beds, sofas, dining tables
 and kitchen counters, give tight box_2d [ymin,xmin,ymax,xmax] and the side at the back (headboard for
 beds). Do not box an entire furnished room as one piece of furniture.`
 
@@ -138,7 +142,7 @@ export async function locateDrawing(gemini: Gemini, image: Buffer, drawing: Draw
     left + value * (right - left) / 1000 : top + value * (bottom - top) / 1000)
   const { points, furniture, entry, widthFeet } = layout.data
   return {
-    ...data, widthFeet, entry: pagePoint(entry),
+    ...data, widthFeet, courtyard: layout.data.courtyard, entry: pagePoint(entry),
     points: points.map(({room, point}) => ({ room, point: pagePoint(point) })),
     furniture: furniture.map(item => ({ ...item, box_2d: pagePoint(item.box_2d) }))
   }

@@ -170,6 +170,11 @@ function cameras(floor: Floor, stops: [string, Position][]) {
 }
 
 export async function tracePdf(image: Buffer, sheet: Sheet, drawing: Drawing) {
+  // Each horizontal band currently describes a single contiguous slab.
+  // A gap between wings would turn into a walkable, roofed space.
+  if (sheet.courtyard || drawing.rooms.some(room => /^(?:open )?(?:court ?yard|open[- ]to[- ]sky|air ?well)\b/i.test(room.label.trim()))) {
+    throw new Problem(422, 'The drawing has an open courtyard or a gap between wings. It needs separate floor and ceiling outlines before it can become a tour.')
+  }
   const { width, height } = await sharp(image).metadata()
   const [top, left, bottom, right] = sheet.box_2d
   if (sheet.widthFeet < 8 || sheet.widthFeet > 140) throw unreadable()

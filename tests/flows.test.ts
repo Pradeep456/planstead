@@ -646,6 +646,7 @@ test('a selected PDF layout creates one private preview and requires separate to
   const convert = review + '/convert'
   const [west, east] = layouts.levels
   let selectedSize = "9' x 19'6\""
+  let courtyard = true
   let traced = 0
   store.gemini = {
     model: 'test-reader',
@@ -662,7 +663,7 @@ test('a selected PDF layout creates one private preview and requires separate to
       }
       traced++
       return {
-        widthFeet: 21, entry: [], furniture: [],
+        widthFeet: 21, courtyard, entry: [], furniture: [],
         points: [{ room: 1, point: [250, 250] }, { room: 2, point: [250, 750] }]
       }
     }
@@ -684,10 +685,13 @@ test('a selected PDF layout creates one private preview and requires separate to
   assert.deepEqual(before.reviews[0].ready, [{ ...job, name: west.name, reference: west.reference }])
 
   selectedSize = '10 by 19.5 ft'
+  assert.match((await owner(convert, job, 422)).error, /courtyard/)
+  assert.equal((await owner('/workspace')).plans.length, 0)
+  courtyard = false
   const [first, second] = await Promise.all([owner(convert, job), owner(convert, job)])
   assert.equal(first.id, second.id)
   assert.equal((await owner(convert, job)).id, first.id)
-  assert.equal(traced, 1)
+  assert.equal(traced, 2)
   const after: Workspace = await owner('/workspace')
   assert.deepEqual(after.reviews[0].ready, [])
   assert.equal(after.plans.length, 1)
