@@ -74,14 +74,17 @@ async function referenceImage(store: Store, owner: string, plan: string, home: H
 
 const drawingReference = /\b(?:drawings?|brochure|plans?|pdf|page|sheet|blueprint)\b/i
 const previewReference = /\b(?:revision|revised|draft|preview|model|walkthrough|tour|3d)\b/i
+const sourceName = `(?:${drawingReference.source}|${previewReference.source})`
+const sharedSubject = new RegExp(`${sourceName}\\s+(?:and|&)\\s+(?:(?:the|your|this)\\s+)?${sourceName}`, 'i')
 const openingReference = /\b(?:doors?|doorways?|windows?|dividers?|partitions?|openings?|sliders?|sliding|panels?|glazing)\b/i
 const refersBack = /\b(?:it|its|this|that|those|these|they|them|their|there|material|made of)\b/i
 const material = /\b(?:glass|glazed|glazing|solid|opaque|drywall|wood|wooden|timber|metal|aluminium|aluminum)\b/i
 
-// Split mixed-source comparisons without breaking a question or a compound
-// description such as "a glass and metal door" into separate claims.
+// "The PDF and the preview show ..." makes one claim about both sources.
+// Only separate comparisons where the two sources have distinct claims.
 function sourceClaims(sentence: string) {
   if (sentence.endsWith('?') || !drawingReference.test(sentence) || !previewReference.test(sentence)) return [sentence]
+  if (sharedSubject.test(sentence)) return [sentence]
   return sentence.split(/(?<=[,;])\s+|\s+(?=(?:while|whereas|but|and|yet)\b)/i)
 }
 

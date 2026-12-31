@@ -787,6 +787,9 @@ test('a selected PDF layout creates one private preview and requires separate to
       const { openingNotes, message } = JSON.parse(text)
       assert.equal(openingNotes, west.openings)
       if (comparisons.has(message)) return { reply: comparisons.get(message), suggestions: [] }
+      if (message === 'Do the PDF and the preview show the same door?') {
+        return { reply: 'Both the PDF and the preview show a glass door.', suggestions: [] }
+      }
       if (message === 'What is it made of?') return { reply: 'It is glass.', suggestions: [] }
       if (message === 'What is in the center of the drawing?') {
         return { reply: 'The drawing shows a doorway. It is glass.', suggestions: [] }
@@ -818,7 +821,12 @@ test('a selected PDF layout creates one private preview and requires separate to
     assert.equal(compared.turns.at(-1).reply, reply)
     version = compared.version
   }
-  await owner(route + '/review', { decision: 'approved', version })
+  const shared = await owner(route + '/revision/ask', {
+    version, message: 'Do the PDF and the preview show the same door?'
+  })
+  assert.ok(shared.turns.at(-1).reply.includes(west.openings))
+  assert.doesNotMatch(shared.turns.at(-1).reply, /glass/i)
+  await owner(route + '/review', { decision: 'approved', version: shared.version })
   const approved = await owner(review, {})
   await owner(review, { ...modeled, revision: approved.revision, notes: roomLines(west)[0] }, 409, 'PUT')
   assert.equal(await owner(route + '/download'), preview)
