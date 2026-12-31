@@ -580,8 +580,10 @@ test('PDF drafts require review, exact plan assignment, approval and the source 
 // Two adjacent drawings, each with a heavy exterior, a partition and a
 // walkable opening. Render real PDF bytes through the production WASM path.
 function layoutPdf() {
+  // The right wall changes width halfway across the left wall's doorway.
   const content = [20, 340].map(left =>
-    `5 w ${left} 130 m ${left} 50 l ${left + 210} 50 l ${left + 210} 250 l ${left} 250 l ${left} 170 l S ` +
+    `5 w ${left} 130 m ${left} 50 l ${left + 185} 50 l ${left + 185} 150 l ` +
+    `${left + 210} 150 l ${left + 210} 250 l ${left} 250 l ${left} 170 l S ` +
     `${left + 105} 50 m ${left + 105} 130 l S ` +
     `${left + 105} 170 m ${left + 105} 250 l S\n`).join('')
   const objects = [
@@ -765,6 +767,9 @@ test('a selected PDF layout creates one private preview and requires separate to
   assert.equal(floor.stairs, undefined)
   assert.deepEqual(floor.entrance?.inward, [1, 0])
   assert.equal(floor.openings.filter(o => o[0] === 'entry').length, 1)
+  const entry = floor.openings[floor.entrance!.opening]
+  const seam = floor.slabs[0][3]
+  assert.ok(entry[2] < seam && entry[4] > seam)
   assert.equal(floor.rooms.length, 2)
   assert.equal(floor.routes.length, 1)
   assert.ok(floor.routes[0].length > 2)

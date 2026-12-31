@@ -113,9 +113,17 @@ function enclose(floor: Floor, entry: Position | undefined) {
     }
     gap(end)
   }
-  floor.slabs.forEach(([x, y, u, v], i, slabs) => {
-    edge(true, x, y, v)
-    edge(true, u, y, v)
+  floor.slabs.forEach((slab, i, slabs) => {
+    const [x, y, u, v] = slab
+    // Slabs are consecutive horizontal bands. A step on the opposite
+    // side of the home must not split a doorway on a straight wall.
+    for (const side of [0, 2]) {
+      const at = slab[side]
+      if (slabs[i - 1]?.[side] === at) continue
+      let last = i
+      while (slabs[last + 1]?.[side] === at) last++
+      edge(true, at, y, slabs[last][3])
+    }
     for (const [at, neighbor] of [[y, slabs[i - 1]], [v, slabs[i + 1]]] as const) {
       if (!neighbor) edge(false, at, x, u)
       else {
