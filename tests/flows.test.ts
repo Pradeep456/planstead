@@ -25,6 +25,7 @@ import { discoverLinks, projectUrl, publicAddress } from '../server/intake.ts'
 import { getSession } from '../web/chatSession.ts'
 import { layoutKey, roomLines, withoutSupersededDrafts, type PlanReading, type Workspace } from '../shared.ts'
 import { distinctRooms, readyLayouts, verifiedDrawing } from '../server/pdfReview.ts'
+import { drawingReply } from '../server/reviewChat.ts'
 import { cropDrawing, renderSheet } from '../server/model/pdfSheet.ts'
 import { dimensionsInFeet, distinguishesVariant } from '../server/model/dimensions.ts'
 
@@ -772,13 +773,7 @@ test('a selected PDF layout creates one private preview and requires separate to
   const image = await renderSheet(layoutPdf(), west.reference)
   const crop = await cropDrawing(image, [150, 25, 850, 395])
   const expected = await sharp(crop).resize({ width: 1100, withoutEnlargement: true }).jpeg().toBuffer()
-  const comparisons = new Map([
-    ['Compare the door in the PDF and the preview.', 'The drawing notes a central doorway. The preview shows a sliding glass door.'],
-    ['Does the door in the PDF match the preview?', 'The PDF notes a central doorway and the preview shows a sliding glass door.'],
-    ['How does the preview door differ from the PDF?', 'The preview shows a sliding glass door but the drawing only marks a central doorway.'],
-    ['Compare the original and revised doors.', 'The revised preview has a solid partition. The original has a glass door.'],
-    ['Compare the door materials in the PDF and model.', 'The drawing notes a doorway. The preview shows a slider. It is glass.']
-  ])
+  const comparison = 'The drawing notes a central doorway. The preview shows a sliding glass door.'
   store.gemini = {
     model: 'review-test',
     async generate({ text, files }) {
@@ -787,13 +782,7 @@ test('a selected PDF layout creates one private preview and requires separate to
       assert.doesNotMatch(text, /East/)
       const { openingNotes, message } = JSON.parse(text)
       assert.equal(openingNotes, west.openings)
-      if (comparisons.has(message)) return { reply: comparisons.get(message), suggestions: [] }
-      if (message === 'Do the PDF and the preview show the same door?') {
-        return { reply: 'Both the PDF and the preview show a glass door.', suggestions: [] }
-      }
-      if (message === 'Does the preview match the original drawing?') {
-        return { reply: 'The preview has a doorway. The original shows a glass door.', suggestions: [] }
-      }
+      if (message.startsWith('Compare')) return { reply: comparison, suggestions: [] }
       if (message === 'What is it made of?') return { reply: 'It is glass.', suggestions: [] }
       if (message === 'What is in the center of the drawing?') {
         return { reply: 'The drawing shows a doorway. It is glass.', suggestions: [] }
@@ -819,28 +808,43 @@ test('a selected PDF layout creates one private preview and requires separate to
   assert.match(center.turns.at(-1).reply, /The drawing shows a doorway\./)
   assert.doesNotMatch(center.turns.at(-1).reply, /glass/i)
   assert.ok(center.turns.at(-1).reply.includes(west.openings))
-  let version = center.version
-  for (const [message, reply] of comparisons) {
-    const compared = await owner(route + '/revision/ask', { version, message })
-    assert.equal(compared.turns.at(-1).reply, reply)
-    version = compared.version
-  }
-  const shared = await owner(route + '/revision/ask', {
-    version, message: 'Do the PDF and the preview show the same door?'
+  const compared = await owner(route + '/revision/ask', {
+    version: center.version, message: 'Compare the door in the PDF and the preview.'
   })
-  assert.ok(shared.turns.at(-1).reply.includes(west.openings))
-  assert.doesNotMatch(shared.turns.at(-1).reply, /glass/i)
-  const original = await owner(route + '/revision/ask', {
-    version: shared.version, message: 'Does the preview match the original drawing?'
-  })
-  assert.match(original.turns.at(-1).reply, /The preview has a doorway\./)
-  assert.ok(original.turns.at(-1).reply.includes(west.openings))
-  assert.doesNotMatch(original.turns.at(-1).reply, /glass/i)
-  await owner(route + '/review', { decision: 'approved', version: original.version })
+  assert.equal(compared.turns.at(-1).reply, comparison)
+  await owner(route + '/review', { decision: 'approved', version: compared.version })
   const approved = await owner(review, {})
   await owner(review, { ...modeled, revision: approved.revision, notes: roomLines(west)[0] }, 409, 'PUT')
   assert.equal(await owner(route + '/download'), preview)
   assert.deepEqual((await owner(path + '/widget', widget, 200, 'PUT')).ids, widget.ids)
+})
+
+test('door comparisons keep preview details and check shared material claims against the drawing', () => {
+  const notes = 'Central doorway'
+  const question = 'Compare the door in the PDF and the preview.'
+  for (const reply of [
+    'The PDF notes a central doorway and the preview shows a sliding glass door.',
+    'The preview shows a sliding glass door but the drawing only marks a central doorway.',
+    'The drawing notes a doorway. The preview shows a slider. It is glass.'
+  ]) assert.equal(drawingReply(question, reply, notes), reply)
+  const tours = 'The revised preview has a solid partition. The original has a glass door.'
+  assert.equal(drawingReply('Compare the original and revised doors.', tours, notes), tours)
+
+  for (const reply of [
+    'Both the PDF and the preview show a glass door.',
+    'The PDF and the current preview both show a glass door.',
+    'The preview and the PDF notes both show a glass door.',
+    'The preview has a doorway. The original shows a glass door.'
+  ]) {
+    const grounded = drawingReply(question, reply, notes)
+    assert.ok(grounded.includes(notes), grounded)
+    assert.doesNotMatch(grounded, /glass/i)
+  }
+  const mixed = 'In the drawing, the door is glass, while the preview shows a doorway.'
+  const grounded = drawingReply('What does the preview show at this door?', mixed, notes)
+  assert.ok(grounded.includes(notes))
+  assert.doesNotMatch(grounded, /glass/i)
+  assert.match(grounded, /^The preview shows a doorway\. /)
 })
 
 function reviewHome(): Home {

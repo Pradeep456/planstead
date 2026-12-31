@@ -74,36 +74,48 @@ async function referenceImage(store: Store, owner: string, plan: string, home: H
 
 const drawingReference = /\b(?:drawings?|brochure|plans?|pdf|page|sheet|blueprint)\b/i
 const previewReference = /\b(?:revision|revised|draft|preview|model|walkthrough|tour|3d)\b/i
-const sourceName = `(?:${drawingReference.source}|${previewReference.source})`
-const sharedSubject = new RegExp(`${sourceName}\\s+(?:and|&)\\s+(?:(?:the|your|this)\\s+)?${sourceName}`, 'i')
 const openingReference = /\b(?:doors?|doorways?|windows?|dividers?|partitions?|openings?|sliders?|sliding|panels?|glazing)\b/i
 const refersBack = /\b(?:it|its|this|that|those|these|they|them|their|there|material|made of)\b/i
 const material = /\b(?:glass|glazed|glazing|solid|opaque|drywall|wood|wooden|timber|metal|aluminium|aluminum)\b/i
 
-// "The PDF and the preview show ..." makes one claim about both sources.
-// Only separate comparisons where the two sources have distinct claims.
+// Keep a source with its predicate, including "In the drawing, ..." and
+// "The PDF and the current preview show ...". Only a pair of independent
+// assertions can give the preview its own material in a mixed sentence.
 function sourceClaims(sentence: string) {
   if (sentence.endsWith('?') || !drawingReference.test(sentence) || !previewReference.test(sentence)) return [sentence]
-  if (sharedSubject.test(sentence)) return [sentence]
-  return sentence.split(/(?<=[,;])\s+|\s+(?=(?:while|whereas|but|and|yet)\b)/i)
+  const clauses = sentence.split(/(?<=;)\s+|\s+(?=(?:while|whereas|but|and|yet)\b)/i)
+  const predicate = /\b(?:is|are|has|have|shows?|depicts?|notes?|marks?|contains?|features?|uses?|includes?|indicates?)\s+\S/i
+  const independent = (clause: string) =>
+    drawingReference.test(clause) !== previewReference.test(clause) && predicate.test(clause)
+  if (clauses.length !== 2 || !clauses.every(independent)) return [sentence]
+  return clauses
+}
+
+function standaloneClaim(clause: string) {
+  const text = clause.replace(/^(?:while|whereas|but|and|yet)\s+/i, '').replace(/[,;]$/, '')
+  return text.charAt(0).toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? '' : '.')
 }
 
 // A pronoun can continue the previous claim ("It is glass"). A new subject
 // uses the question's context: "the original" can mean a PDF or an earlier tour.
-function drawingReply(message: string, reply: string, openingNotes?: string) {
+export function drawingReply(message: string, reply: string, openingNotes?: string) {
   const drawingQuestion = drawingReference.test(message) || (!!openingNotes && !previewReference.test(message))
   let aboutDrawing = drawingQuestion
   let aboutOpening = false
-  return reply.split(/(?<=[.!?])\s+/).flatMap(sourceClaims).map(clause => {
+  const claims = reply.split(/(?<=[.!?])\s+/).flatMap(sourceClaims)
+  const supported = claims.filter(clause => {
     if (drawingReference.test(clause)) aboutDrawing = true
     else if (previewReference.test(clause)) aboutDrawing = false
     else if (!/^(?:it|its|they|their|this|that|these|those)\b/i.test(clause)) aboutDrawing = drawingQuestion
     aboutOpening = openingReference.test(clause) || (aboutOpening && refersBack.test(clause))
-    if (!aboutDrawing || clause.endsWith('?') || !material.test(clause)) return clause
-    if (!aboutOpening && !openingReference.test(message)) return clause
-    if (!openingNotes) return 'I can’t verify the opening material from this drawing.'
-    return 'The saved opening notes say “' + openingNotes + '” Please confirm the material you want in the preview.'
-  }).join(' ')
+    if (!aboutDrawing || clause.endsWith('?') || !material.test(clause)) return true
+    return !aboutOpening && !openingReference.test(message)
+  })
+  if (supported.length === claims.length) return reply
+  const evidence = openingNotes
+    ? 'The saved opening notes say “' + openingNotes + '” Please confirm the material you want in the preview.'
+    : 'I can’t verify the opening material from this drawing.'
+  return [...supported.map(standaloneClaim), evidence].join(' ')
 }
 
 function directRequest(message: string): Suggestion | undefined {
