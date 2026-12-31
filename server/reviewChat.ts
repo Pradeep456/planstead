@@ -131,7 +131,12 @@ export async function discuss(store: Store, owner: string, plan: string, home: H
   else if (store.gemini) {
     const files: Attachment[] = []
     let openingNotes: string | undefined
-    if (drawingReference.test(message) || /wall|divid|separat|open|connect|partition|boundary|glass|sliding|slider|door|window|sit.?out/i.test(message)) {
+    // A short follow-up can refer to the last cited opening without naming it
+    // again. Revalidate the plan and crop, even when carrying the topic over.
+    const previous = turns.at(-1)
+    const continuation = previous?.reference && (!point || previous.location === location) &&
+      /\b(?:it|its|this|that|those|these|they|them|there|material|made of)\b/i.test(message)
+    if (continuation || drawingReference.test(message) || /wall|divid|separat|open|connect|partition|boundary|glass|sliding|slider|door|window|sit.?out/i.test(message)) {
       try {
         const image = await referenceImage(store, owner, plan, home, store.gemini)
         if (image) {
@@ -159,7 +164,8 @@ Answer questions, ask for clarification, or help the builder describe further co
 Never offer another automatic revision or add to a draft. Return an empty suggestions array.` : instruction
     const result = answer.safeParse(await store.gemini.generate({ instruction: prompt, text, files, schema: answer, maxTokens: 2048 }))
     if (!result.success) throw new Problem(502, 'I couldn’t read this suggestion. Please rephrase your request.')
-    turn.reply = drawingReply(message, result.data.reply, openingNotes)
+    const topic = continuation ? previous.message + ' ' + previous.reply + ' ' + message : message
+    turn.reply = drawingReply(topic, result.data.reply, openingNotes)
     if (!followUp) suggestions.push(...result.data.suggestions)
   } else if (followUp) {
     turn.reply = 'Use Request changes from the studio to send these notes for a further correction.'
