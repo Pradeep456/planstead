@@ -11,7 +11,7 @@ import { sourcePath, supabaseConfig, type SupabaseFiles } from './storage.ts'
 const tables = [
   'accounts', 'sessions', 'communities', 'sources', 'plans', 'floor_designs',
   'placements', 'shortlists', 'leads', 'usage', 'plan_reviews', 'widgets',
-  'lead_plans', 'conversations', 'turns'
+  'lead_plans', 'conversations', 'turns', 'tour_reviews'
 ]
 const ordered = new Set(['communities', 'sources', 'plans', 'floor_designs', 'turns'])
 type Row = Record<string, string | number | null>
@@ -29,6 +29,9 @@ function snapshot(directory: string) {
       throw new Error('Open the data with the current local Planstead server before making a backup.')
     }
     const records = tables.map(name => {
+      if (name === 'tour_reviews' && !sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name)) {
+        return { name, rows: [], columns: ['plan_id'] }
+      }
       const query = sqlite.prepare('SELECT * FROM ' + name + ' ORDER BY rowid')
       const columns = query.columns().map(column => column.name)
       if (!columns.every(column => /^[a-z_]+$/.test(column))) throw new Error('Unexpected column in ' + name)
@@ -42,8 +45,9 @@ function snapshot(directory: string) {
           files.set(path, { path, type: pdf ? 'application/pdf' : 'image/jpeg', bytes })
           row[column] = path
         }
-        if (name === 'plans' && !/^heights-\d+$/.test(String(row.asset))) {
-          const asset = String(row.asset)
+        const model = name === 'plans' ? row.asset : name === 'tour_reviews' ? row.original_asset : null
+        if (model && !/^heights-\d+$/.test(String(model))) {
+          const asset = String(model)
           if (!/^[a-zA-Z0-9_-]+$/.test(asset)) throw new Error('Invalid model directory.')
           for (const file of ['plan.webp', 'doll.webp', 'tour.html.gz']) {
             const path = 'models/' + asset + '/' + file

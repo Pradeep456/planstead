@@ -8,17 +8,17 @@ import { bindControls, element, minimap, showIcons } from './controls.ts'
 import { contactShadows } from './light.ts'
 
 type Mode = 'walk' | 'doll' | 'plan'
-type Payload = Home & { textures: Record<string, string> }
+type Payload = Home & { textures: Record<string, string>; review?: boolean }
 const clamp = THREE.MathUtils.clamp
 
 async function start() {
-  const { info, floors, textures }: Payload = JSON.parse(element('data').textContent!)
+  const { info, floors, textures, lighting: preset, review }: Payload = JSON.parse(element('data').textContent!)
   const view = element<HTMLCanvasElement>('view')
   const renderer = new THREE.WebGLRenderer({ canvas: view, alpha: true, antialias: true })
   const maps = await loadTextures(textures)
   maps.meadow.mapping = THREE.EquirectangularReflectionMapping
   const scene = new THREE.Scene()
-  lighting(scene)
+  lighting(scene, preset)
   const shade = contactShadows(renderer, scene)
   const rooms = element<HTMLSelectElement>('rooms')
   const help = element<HTMLDialogElement>('notes')
@@ -40,6 +40,33 @@ async function start() {
   let playing = false
   let nextFrame = 0, idle = 0
   let tourFrame = 0
+  let pinning = false
+  let marker: THREE.Mesh | undefined
+  let outline: THREE.Box3Helper | undefined
+
+  function notify(type: string, pin?: [number, number]) {
+    if (review && parent !== window) {
+      parent.postMessage({ type, mode, point: { level, room: pin ? closest(...pin) : room, pin } }, new URL(location.href).origin)
+    }
+  }
+
+  function clearMark() {
+    if (marker) marker.visible = false
+    if (outline) outline.visible = false
+  }
+
+  function mark(point: THREE.Vector3) {
+    clearMark()
+    if (!marker) {
+      marker = new THREE.Mesh(new THREE.SphereGeometry(.29),
+        new THREE.MeshBasicMaterial({ color: '#e97634', depthTest: false, transparent: true }))
+      marker.renderOrder = 2
+      scene.add(marker)
+    }
+    marker.visible = true
+    marker.position.copy(point)
+    redraw()
+  }
 
   function rebuild() {
     const key = [level, furnished, mode === 'walk'].join('-')
@@ -120,7 +147,7 @@ async function start() {
     showIcons()
     const hint = element('hint')
     hint.hidden = playing
-    hint.textContent = walk ? 'WASD to walk  ·  Drag to look around' :
+    hint.textContent = pinning ? 'Tap a spot to comment' : walk ? 'WASD to walk  ·  Drag to look around' :
       mode === 'plan' ? 'Select a spot to walk there' : 'Drag to rotate  ·  Select a spot to enter'
     label()
     redraw()
@@ -134,6 +161,7 @@ async function start() {
   }
 
   function enter(index: number, target: number, nextMode: Mode = 'walk') {
+    clearMark()
     level = index
     room = target
     floor = floors[level]
@@ -141,12 +169,13 @@ async function start() {
     mode = nextMode
     zoom = 1
     update()
-    view.focus()
+    if (!review) view.focus()
   }
 
   function jump(index: number, target: number, nextMode: Mode = 'walk') {
     stop()
     enter(index, target, nextMode)
+    notify('review:room')
   }
 
   function step(direction: number) {
@@ -178,7 +207,12 @@ async function start() {
       if (canStand(pose.x, pose.z + dz / count)) pose.z += dz / count
     }
     const nearest = closest(pose.x, pose.z)
-    if (nearest !== room) { room = nearest; label() }
+    if (nearest !== room) {
+      room = nearest
+      label()
+      clearMark()
+      notify('review:room')
+    }
     redraw()
   }
 
@@ -195,9 +229,21 @@ async function start() {
   }
 
   function tap(x: number, y: number) {
-    if (mode === 'walk' || !camera) return
+    if ((mode === 'walk' && !pinning) || !camera) return
     const ray = new THREE.Raycaster()
     ray.setFromCamera(new THREE.Vector2(x / view.clientWidth * 2 - 1, 1 - y / view.clientHeight * 2), camera)
+    if (pinning && shell) {
+      const hit = ray.intersectObject(shell, true)[0]
+      if (!hit) return
+      stop()
+      pinning = false
+      view.style.cursor = ''
+      const { point } = hit
+      mark(point)
+      notify('review:pin', [point.x, point.z])
+      update()
+      return
+    }
     const hit = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3())
     if (!hit) return
     const nearest = closest(hit.x, hit.z)
@@ -220,6 +266,7 @@ async function start() {
     if (playing) return stop()
     playing = true
     enter(0, 0)
+    notify('review:room')
     let previous = performance.now(), pause = 2.4, waypoint = 1
     function frame(time: number) {
       const elapsed = Math.min((time - previous) / 1000, .18)
@@ -230,6 +277,7 @@ async function start() {
       else if (!path) {
         if (level + 1 === floors.length) return stop()
         enter(level + 1, 0)
+        notify('review:room')
         pause = 2.4
         target = pose
       } else {
@@ -244,6 +292,7 @@ async function start() {
           room++
           pause = 2.4
           label()
+          notify('review:room')
         }
       }
       const delta = target.yaw - pose.yaw
@@ -279,6 +328,7 @@ async function start() {
       mode = next
       zoom = 1
       update()
+      notify('review:room')
     }
   }
   element('map').onclick = () => element('plan').click()
@@ -294,12 +344,45 @@ async function start() {
     else await document.documentElement.requestFullscreen()
   }
   bindControls(view, { move, drag, tap, zoom: magnify })
+  if (review && parent !== window) {
+    document.body.classList.add('review')
+    const host = new URL(location.href).origin
+    window.addEventListener('message', event => {
+      if (event.source !== parent || event.origin !== host || !event.data) return
+      const { type, active, point, region } = event.data
+      if (type === 'review:clear') {
+        clearMark()
+        redraw()
+        return
+      }
+      if (type === 'review:pin-mode') {
+        stop()
+        pinning = active === true
+        view.style.cursor = pinning ? 'crosshair' : ''
+        document.body.classList.toggle('pinning', pinning)
+        update()
+        return
+      }
+      if (type !== 'review:focus' || !point || !floors[point.level]?.rooms[point.room]) return
+      stop()
+      const next = event.data.mode === 'plan' || event.data.mode === 'doll' ? event.data.mode : 'walk'
+      enter(point.level, point.room, region || point.pin ? 'plan' : next)
+      if (region) {
+        const [x, z, u, v] = region
+        outline ??= new THREE.Box3Helper(new THREE.Box3(), 0xd76019)
+        outline.box.set(new THREE.Vector3(x - .26, 4, z - .26), new THREE.Vector3(u + .26, 4.4, v + .26))
+        outline.visible = true
+        scene.add(outline)
+      } else if (point.pin) mark(new THREE.Vector3(point.pin[0], 4, point.pin[1]))
+    })
+    notify('review:ready')
+  }
   window.addEventListener('resize', redraw)
   render(false)
   element('interface').hidden = false
   element('loading').hidden = true
   update()
-  view.focus()
+  if (!review) view.focus()
 }
 
 start().catch(error => {

@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { leadStatuses, maxPdfBytes } from '../shared.ts'
 import { signedIn, signedInBuilder } from './auth.ts'
 import { sendAsset } from './files.ts'
+import { tourReviewRoutes } from './tourReview.ts'
 import { checkPdf, importProject, type ImportedDesign } from './intake.ts'
 import { convert } from './model/convert.ts'
 import { profileFor } from './model/profiles.ts'
@@ -182,18 +183,7 @@ export function builderRoutes(router: Router, store: Store) {
     res.json({ id: await convert(store, owner, req.params.id) })
   })
 
-  router.post('/plans/:id/review', async (req, res) => {
-    const owner = (await signedInBuilder(store, req)).id
-    const plan = await store.plan(owner, req.params.id)
-    const input = z.discriminatedUnion('decision', [
-      z.object({ decision: z.literal('approved') }),
-      z.object({ decision: z.literal('changes'), feedback: z.string().trim().min(1).max(1500) })
-    ]).parse(req.body)
-    const result = await store.run("UPDATE planstead.plans SET status=?,feedback=? WHERE id=? AND account_id=? AND status='preview'",
-      input.decision, input.decision === 'changes' ? input.feedback : '', plan.id, owner)
-    if (!result.changes) throw new Problem(409, 'Review already submitted. Refresh to see the latest version.')
-    res.json({ ok: true })
-  })
+  tourReviewRoutes(router, store)
 
   router.post('/communities/:id/plans', async (req, res) => {
     const owner = (await signedInBuilder(store, req)).id

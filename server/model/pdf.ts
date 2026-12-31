@@ -37,5 +37,5 @@ export async function pdfPreview(gemini: Gemini, pdf: Buffer, drawing: Drawing) 
   }
   const [plan, doll] = await Promise.all([thumbnail(floor, false), thumbnail(floor, true)])
   const compressed = await offlineTour({ info, floors: [floor] }, plan)
-  return { info, files: { plan, doll, compressed } }
+  return { info, files: { plan, doll, compressed }, crop: sheet.box_2d }
 }

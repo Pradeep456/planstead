@@ -23,8 +23,12 @@ export function thumbnail(floor: Floor, cutaway: boolean) {
     }
     polygon(color, a, b, c, d)
   }
-  for (const slab of floor.slabs) panel(slab, '#ebdfcd')
-  for (const [kind, ...rect] of floor.openings) panel(rect, kind === 'window' ? '#80aaa9' : '#92704b')
+  const finish = floor.finish === 'stone' ? '#eeeae4' : floor.finish === 'oak' ? '#d9b283' : '#ebdfcd'
+  for (const slab of floor.slabs) panel(slab, finish)
+  for (const [kind, ...rect] of floor.openings) {
+    if (kind === 'slider') panel(rect, '#629b9e', rise * .9)
+    else if (kind !== 'door') panel(rect, kind === 'window' ? '#80aaa9' : '#92704b')
+  }
   for (const [kind, x, y, u, v] of floor.items) {
     panel([x, y, u, v], kind === 'bed' ? '#fffdfa' : '#a8957f', rise / 2)
   }

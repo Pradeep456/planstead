@@ -21,6 +21,7 @@ export type Layout = {
   rooms: View[]
   items: Item[]
   pictures: Picture[]
+  finish?: 'stone' | 'oak'
 }
 export type Calibration = Layout & { pixelsPerFoot: number; stairs: Rect }
 export type Floor = Layout & { walls: Rect[] }
@@ -33,4 +34,5 @@ export type Profile = {
 export type Home = {
   info: PlanInfo
   floors: TourFloor[]
+  lighting?: 'bright' | 'warm' | 'soft'
 }

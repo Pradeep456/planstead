@@ -114,7 +114,7 @@ export async function convertLayout(store: Store, owner: string, id: string, ind
   if (!store.gemini) throw new Problem(503, 'PDF conversion needs Gemini on the server.')
   const pdf = await store.readFile(source.document)
   if (digest(pdf) !== source.digest) throw new Problem(409, 'The uploaded PDF has changed. Review it again.')
-  const { info, files } = await pdfPreview(store.gemini, pdf, verifiedDrawing(drawing, notes))
+  const { info, files, crop } = await pdfPreview(store.gemini, pdf, verifiedDrawing(drawing, notes))
   return savePreview(store, files, async write => {
     // Other Vercel instances may have finished this layout or saved edits
     // while Gemini ran. Recheck under the same lock as the source importer.
@@ -127,6 +127,7 @@ export async function convertLayout(store: Store, owner: string, id: string, ind
     }
     const plan = await store.insertPlan(owner, source.community, id, await write(), info)
     selected.planId = plan
+    selected.crop = crop
     // The existing plan-scoped notes feed review and buyer chat. Promote
     // only this selection and preserve the rest of the brochure's drafts.
     current.notes[plan] = withoutSupersededDrafts(drawing, notes)

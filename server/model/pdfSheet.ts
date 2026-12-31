@@ -100,7 +100,7 @@ export async function renderSheet(pdf: Buffer, reference: string) {
   }
 }
 
-export async function locateDrawing(gemini: Gemini, image: Buffer, drawing: Drawing): Promise<Sheet> {
+export async function isolateDrawing(gemini: Gemini, image: Buffer, drawing: Drawing) {
   const text = JSON.stringify({
     name: drawing.name,
     rooms: drawing.rooms.map((room, i) => ({ room: i + 1, ...room }))
@@ -125,6 +125,10 @@ export async function locateDrawing(gemini: Gemini, image: Buffer, drawing: Draw
       throw new Problem(422, 'Several drawings match this name. Check the distinguishing room size or upload just one layout.')
     }
   }
+  return data
+}
+
+export async function cropDrawing(image: Buffer, [top, left, bottom, right]: number[]) {
   // Localize only inside the selected unit. Sending the full spread again
   // can place furniture or markers from a neighboring variant in the tour.
   const { width, height } = await sharp(image).metadata()
@@ -132,7 +136,17 @@ export async function locateDrawing(gemini: Gemini, image: Buffer, drawing: Draw
     left: Math.floor(width * left / 1000), top: Math.floor(height * top / 1000),
     width: Math.floor(width * (right - left) / 1000), height: Math.floor(height * (bottom - top) / 1000)
   }
-  const bytes = await sharp(image).extract(crop).jpeg({ quality: 95 }).toBuffer()
+  return sharp(image).extract(crop).jpeg({ quality: 95 }).toBuffer()
+}
+
+export async function locateDrawing(gemini: Gemini, image: Buffer, drawing: Drawing): Promise<Sheet> {
+  const data = await isolateDrawing(gemini, image, drawing)
+  const [top, left, bottom, right] = data.box_2d
+  const bytes = await cropDrawing(image, data.box_2d)
+  const text = JSON.stringify({
+    name: drawing.name,
+    rooms: drawing.rooms.map((room, i) => ({ room: i + 1, ...room }))
+  })
   const layout = details.safeParse(await gemini.generate({
     instruction: detailInstructions, schema: details, maxTokens: 8192, text,
     files: [{ mimeType: 'image/jpeg', bytes }]

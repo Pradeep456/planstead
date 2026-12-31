@@ -18,6 +18,7 @@ export type Drawing = {
   layout: string
   openings: string
   planId?: string
+  crop?: number[]
 }
 export type PlanReading = {
   summary: string
@@ -117,6 +118,33 @@ export type BuilderPlan = Plan & {
   communityIds: string[]
   sourceId: string | null
   status: 'preview' | 'changes' | 'approved'
+  feedback: string
+  tourReview?: 'draft' | 'generating' | 'ready'
+}
+
+export type ReviewPoint = { level: number; room: number; pin?: [x: number, z: number] }
+export type ReviewTurn = {
+  point?: ReviewPoint
+  location: string
+  message: string
+  reply: string
+  reference?: string
+  followUp?: boolean
+}
+export type ReviewChange = {
+  label: string
+  level: number
+  room?: number
+  region?: [number, number, number, number]
+}
+export type TourReview = {
+  version: number
+  state: 'draft' | 'generating' | 'ready' | 'submitted' | 'approved'
+  current: string
+  original?: string
+  floors: { label: string; rooms: string[] }[]
+  turns: ReviewTurn[]
+  changes: ReviewChange[]
   feedback: string
 }
 export type Listing = {

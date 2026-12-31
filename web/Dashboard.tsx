@@ -7,7 +7,8 @@ import { leadStatuses, type BuilderPlan, type Lead, type ReadyLayout, type Sourc
 import { Vision } from './Vision'
 import { api, rootFor, useAction, useWorkspace } from './api'
 import { Alert, Brand, Modal, ModelNotes, Summary, Tour, Wait } from './ui'
-import { AddPlan, CommunityForm, Review } from './WorkspaceForms'
+import { AddPlan, CommunityForm } from './WorkspaceForms'
+import { Review } from './Review'
 import { Handoff } from './Handoff'
 import { Designs } from './Designs'
 import { Conversations, WebsiteChat } from './WebsiteChat'
@@ -109,7 +110,7 @@ const nav = [
   { id: 'settings', text: 'Hosting & FAQs', short: 'Settings', icon: Settings2 }
 ] as const
 type Tab = typeof nav[number]['id']
-type Dialog = 'community' | 'add' | 'share' | 'review' | 'tour' | 'conversion'
+type Dialog = 'community' | 'add' | 'share' | 'review' | 'tour'
 
 export function Dashboard({ demo }: {demo: boolean}) {
   const path = rootFor(demo)
@@ -165,7 +166,7 @@ export function Dashboard({ demo }: {demo: boolean}) {
     await finish('plans', 'Community created. Add your first floor plan.')
   }
   function canReview(plan: BuilderPlan) {
-    return !demo && plan.status === 'preview'
+    return !demo && plan.status !== 'approved'
   }
   async function preview(id: string, job?: Preparation) {
     const fresh = await load()
@@ -175,7 +176,7 @@ export function Dashboard({ demo }: {demo: boolean}) {
     if (job) dismissPreparation()
     setCurrent(plan)
     changeTab('plans')
-    open(canReview(plan) ? 'conversion' : 'tour')
+    open(canReview(plan) ? 'review' : 'tour')
   }
   function dismissPreparation() {
     active.current = undefined
@@ -278,14 +279,16 @@ export function Dashboard({ demo }: {demo: boolean}) {
         {!demo && tab === 'plans' && pendingPdfs.length > 0 && submissions(pendingPdfs)}
         {tab === 'plans' && plans.length > 0 && <>
             <div className="library">{plans.map(plan => <article className="plan-row surface" key={plan.id}>
-              <img src={'/api' + path + '/plans/' + plan.id + '/doll'} alt=""/>
+              <img key={plan.tourReview} src={'/api' + path + '/plans/' + plan.id + '/doll'} alt=""/>
               <div className="grow">
                 <h3>{plan.name}</h3>
                 <Summary plan={plan}/>
                 {plan.feedback && <p className="muted">{plan.feedback}</p>}
               </div>
               <span className={'state ' + plan.status}>
-                {plan.status === 'approved' ? 'Ready' : plan.status === 'changes' ? 'Changes requested' : 'In review'}
+                {plan.status === 'approved' ? 'Ready' : plan.status === 'changes' ? 'Changes requested' :
+                  plan.tourReview === 'generating' ? 'Generating revision' : plan.tourReview === 'ready' ? 'Revision ready' :
+                  plan.tourReview === 'draft' ? 'Review started' : 'In review'}
               </span>
               <div className="row">
                 <button className="link-btn" onClick={() => {
@@ -337,8 +340,8 @@ export function Dashboard({ demo }: {demo: boolean}) {
             chosen={[]} communityId={community.id}/>}
           {dialog === 'community' && <Modal title="New community" close={close}><CommunityForm path={path} saved={created}/></Modal>}
           {dialog === 'add' && <AddPlan path={path + '/communities/' + community.id} finish={finish} close={close} existing={existing}/>}
-          {(dialog === 'review' || dialog === 'conversion') && current &&
-            <Review plan={current} path={path} close={close} startInTour={dialog === 'conversion'}
+          {dialog === 'review' && current &&
+            <Review plan={current} path={path} close={() => { close(); void action.run(load) }}
               finish={text => finish('plans', text)}/>}
         </>}
         {dialog === 'tour' && current && <Tour current={current} base={'/api' + path} plans={[current]} close={close}/>}

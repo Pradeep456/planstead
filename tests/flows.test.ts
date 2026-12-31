@@ -11,15 +11,17 @@ import { createApp } from '../server/app.ts'
 import { saveSource } from '../server/builder.ts'
 import { drawingUrls, listings } from '../server/catalog.ts'
 import { walkTest } from '../server/model/walk.ts'
+import { withRoutes } from '../server/model/guide.ts'
+import { applyEdits, propose, rebuild } from '../server/model/revise.ts'
 import type { Home } from '../server/model/types.ts'
-import { Store, root, token } from '../server/store.ts'
+import { generationTimeout, Problem, Store, root, token } from '../server/store.ts'
 import { SupabaseFiles } from '../server/storage.ts'
-import { stage } from '../server/files.ts'
+import { savePreview, stage } from '../server/files.ts'
 import { discoverLinks, projectUrl, publicAddress } from '../server/intake.ts'
 import { getSession } from '../web/chatSession.ts'
 import { layoutKey, roomLines, withoutSupersededDrafts, type PlanReading, type Workspace } from '../shared.ts'
 import { distinctRooms, readyLayouts, verifiedDrawing } from '../server/pdfReview.ts'
-import { renderSheet } from '../server/model/pdfSheet.ts'
+import { cropDrawing, renderSheet } from '../server/model/pdfSheet.ts'
 import { dimensionsInFeet, distinguishesVariant } from '../server/model/dimensions.ts'
 
 const supabase = process.env.PLANSTEAD_SUPABASE_TESTS === '1'
@@ -55,7 +57,7 @@ async function fixture(t: TestContext, remote = supabase) {
   })
   function browser(prefix = '/api') {
     let cookie = ''
-    return async (path: string, body?: unknown, status = 200, method = body ? 'POST' : 'GET') => {
+    return async (path: string, body?: unknown, status: number | number[] = 200, method = body ? 'POST' : 'GET') => {
       const pdf = Buffer.isBuffer(body)
       const result = await fetch(origin + prefix + path, {
         headers: { cookie, 'X-Planstead': '1', 'Content-Type': pdf ? 'application/pdf' : 'application/json' },
@@ -68,7 +70,8 @@ async function fixture(t: TestContext, remote = supabase) {
         return Buffer.from(await result.arrayBuffer())
       }
       const text = await result.text()
-      assert.equal(result.status, status, path + ' ' + text.slice(0, 120))
+      if (Array.isArray(status)) assert.ok(status.includes(result.status), path + ' ' + result.status)
+      else assert.equal(result.status, status, path + ' ' + text.slice(0, 120))
       if (!result.headers.get('content-type')?.includes('application/json')) return text
       const data = JSON.parse(text)
       if (status === 201 && path === '/signup') accounts.add(data.id)
@@ -168,9 +171,17 @@ test('builder sign-in, private intake, revision round, reuse and revocable shari
   await owner(route + '/download', undefined, 403)
   await owner(share, { ids: [plan] }, 404)
   await owner(route + '/review', { decision: 'changes', feedback: 'Update the porch.' })
+  const submitted = await owner(route + '/revision')
+  assert.equal(submitted.state, 'submitted')
+  assert.equal(submitted.feedback, 'Update the porch.')
+  assert.deepEqual(submitted.floors, [])
   writeFileSync(join(dir, 'plan.json'), JSON.stringify({ ...details, replace: plan }))
   writeFileSync(join(dir, 'tour.html'), '<html>Updated</html>')
   assert.equal(await stage(store, source.id, dir), plan)
+  const replacement = await owner(route + '/revision')
+  assert.equal(replacement.original, submitted.current)
+  assert.equal(replacement.state, 'ready')
+  assert.equal(await owner(route + '/revision/assets/' + replacement.original + '/tour'), '<html><body>Initial</body></html>')
   await other(route + '/review', { decision: 'approved' }, 404)
   await owner(route + '/review', { decision: 'approved' })
   assert.equal(await owner(route + '/download'), '<html>Updated</html>')
@@ -219,6 +230,9 @@ test('sample sessions can browse tours but cannot manage communities, plans, dow
   const plan = '/demo/plans/' + ids[0]
   await visitor(plan + '/download', undefined, 403)
   await visitor(plan + '/review', { decision: 'approved' }, 403)
+  await visitor(plan + '/revision', undefined, 403)
+  await visitor(plan + '/revision/assets/any/tour', undefined, 403)
+  for (const action of ['ask', 'remove', 'generate']) await visitor(plan + '/revision/' + action, {}, 403)
   assert.match(await visitor(plan + '/tour'), /Planstead Heights/)
   assert.deepEqual(await visitor('/demo/start', {}), sample)
 
@@ -750,11 +764,212 @@ test('a selected PDF layout creates one private preview and requires separate to
   await owner(route + '/download', undefined, 403)
   await owner(path + '/share', { ids: widget.ids }, 404)
   await owner(path + '/widget', widget, 404, 'PUT')
-  await owner(route + '/review', { decision: 'approved' })
+  const sharp = (await import('sharp')).default
+  const image = await renderSheet(layoutPdf(), west.reference)
+  const crop = await cropDrawing(image, [150, 25, 850, 395])
+  const expected = await sharp(crop).resize({ width: 1100, withoutEnlargement: true }).jpeg().toBuffer()
+  store.gemini = {
+    model: 'review-test',
+    async generate({ text, files }) {
+      assert.equal(files.length, 1)
+      assert.ok(expected.equals(files[0].bytes))
+      assert.doesNotMatch(text, /East/)
+      return { reply: 'The drawing has a central doorway.', suggestions: [] }
+    }
+  }
+  const chat = await owner(route + '/revision/ask', { version: 0, message: 'What does the drawing show?' })
+  assert.equal(chat.turns[0].reference, west.reference)
+  assert.deepEqual(chat.changes, [])
+  await owner(route + '/review', { decision: 'approved', version: chat.version })
   const approved = await owner(review, {})
   await owner(review, { ...modeled, revision: approved.revision, notes: roomLines(west)[0] }, 409, 'PUT')
   assert.equal(await owner(route + '/download'), preview)
   assert.deepEqual((await owner(path + '/widget', widget, 200, 'PUT')).ids, widget.ids)
+})
+
+function reviewHome(): Home {
+  return {
+    info: { name: 'Test home', beds: 1, baths: 1, rooms: [], sqft: 240, modelNote: 'Illustrative layout' },
+    floors: [withRoutes({
+      label: 'Ground floor', height: 9, slabs: [[0, 0, 20, 12]], tile: [], pictures: [],
+      walls: [[0, 0, 20, .4], [0, 11.6, 20, 12], [0, 0, .4, 12]],
+      openings: [['window', 19.6, 1, 20, 10]],
+      rooms: [['Dining', 4, 6, 8, 6], ['Sit Out', 16, 6, 12, 6]],
+      items: [['rug', 1, 1, 7, 4], ['chair', 2, 2, 3, 3]]
+    })]
+  }
+}
+
+async function privatePreview(t: TestContext) {
+  const { browser, store } = await fixture(t)
+  const owner = browser()
+  const signup = account()
+  const builder = await owner('/signup', signup, 201)
+  const site = await owner('/communities', community, 201)
+  const source = await saveSource(store, builder.id, site.id, { file: null, links: [], title: 'Test drawing' })
+  const home = reviewHome()
+  const { files } = await rebuild(home, [])
+  const id = await savePreview(store, files, async write =>
+    store.insertPlan(builder.id, site.id, source.id, await write(), home.info))
+  const route = '/plans/' + id
+  return { owner, signup, browser, store, site, id, route, review: route + '/revision' }
+}
+
+test('pins select the actual furnishing or opening and reject misplaced or obstructed dividers', () => {
+  const home = reviewHome()
+  const point = { level: 0, room: 0, pin: [2.5, 2.5] as [number, number] }
+  const target = { target: 0, other: 0, position: 0 }
+  const remove = propose(home, point, { ...target, kind: 'remove' })
+  const slider = propose(home, { ...point, pin: [19.8, 7] }, { ...target, kind: 'slider' })
+  assert.throws(() => propose(home, point, { ...target, kind: 'slider', target: 1 }), /Pin the exact/)
+  const divider = { kind: 'partition' as const, target: 1, other: 2, position: 500 }
+  assert.throws(() => propose(home, point, divider), /gap between/)
+  const blocked = propose(home, { ...point, pin: [6, 6] }, divider)
+  assert.throws(() => applyEdits(home, [blocked]), /crosses another object/)
+  const changed = applyEdits(home, [remove, slider, propose(home, undefined, divider)])
+  assert.equal(changed.floors[0].openings[0][0], 'slider')
+  assert.deepEqual(changed.floors[0].items.map(item => item[0]), ['rug'])
+  assert.equal(changed.floors[0].walls.length, 5)
+  assert.deepEqual(home, reviewHome())
+})
+
+test('a private builder discussion persists across sign-ins and generates only one comparable, gated revision', async t => {
+  const { owner, browser, signup, store, site, route, review, id } = await privatePreview(t)
+  const other = browser()
+  await other('/signup', account(), 201)
+  await other(review, undefined, 404)
+  await browser()(review, undefined, 401)
+  const first = await owner(review)
+  assert.equal(first.state, 'draft')
+  assert.equal(first.version, 0)
+  assert.deepEqual(first.floors[0].rooms, ['Dining', 'Sit Out'])
+  const ask = review + '/ask'
+  const generate = review + '/generate'
+  const point = { level: 0, room: 0, pin: [10, 6] }
+  const input = { version: 0, message: 'These rooms look connected.', point }
+  await other(ask, input, 404)
+  await owner(generate, { version: 0 }, 409)
+  await owner(ask, { ...input, point: { ...point, pin: [-20, 50] } }, 400)
+  await owner(ask, { ...input, point: { ...point, level: 1 } }, 400)
+  const glass = { kind: 'glass', target: 1, other: 2, position: 0 }
+  store.gemini = {
+    model: 'review-test',
+    async generate({ text }) {
+      const { history, pin } = JSON.parse(text)
+      assert.deepEqual(pin, point.pin)
+      if (!history.length) return { reply: 'I assumed glass.', suggestions: [glass] }
+      assert.equal(history[0].message, input.message)
+      return { reply: 'Sliding glass', suggestions: [glass] }
+    }
+  }
+  const question = await owner(ask, input)
+  assert.deepEqual(question.turns[0].point, point)
+  assert.match(question.turns[0].reply, /glass divider or a solid partition/)
+  assert.equal(question.changes.length, 0)
+  await owner(ask, input, 409)
+  const answer = await owner(ask, { ...input, version: question.version, message: 'Add sliding glass where I pinned.' })
+  assert.deepEqual(answer.changes[0].region, [9.88, .4, 10.12, 11.6])
+  assert.match(answer.changes[0].label, /Dining and Sit Out/)
+  const reconnected = browser()
+  await reconnected('/login', signup)
+  assert.deepEqual(await reconnected(review), answer)
+  assert.equal((await owner('/workspace')).plans[0].tourReview, 'draft')
+  const warm = await owner(ask, { version: answer.version, message: 'Warm lighting' })
+  const soft = await owner(ask, { version: warm.version, message: 'Soft lighting' })
+  assert.equal(soft.changes.length, 2)
+  assert.match(soft.changes[1].label, /Soft/)
+  const dropped = await owner(review + '/remove', { index: 1, version: soft.version })
+  assert.deepEqual(dropped.changes, answer.changes)
+  const draft = await owner(ask, { version: dropped.version, message: 'Oak flooring' })
+  const version = draft.version
+  await owner(route + '/review', { decision: 'approved', version }, 409)
+  await owner(route + '/review', { decision: 'changes', version, feedback: 'Review the divider' })
+  const sent = await owner(review)
+  assert.equal(sent.state, 'submitted')
+  await owner(generate, { version: sent.version }, 409)
+  await owner(route + '/review', { decision: 'resume', version: sent.version })
+  const resumed = await owner(review)
+  assert.deepEqual(resumed.changes, draft.changes)
+  assert.equal(resumed.feedback, '')
+  await other(generate, { version: resumed.version }, 404)
+  const batch = { version: resumed.version }
+  const results = await Promise.all([owner(generate, batch, [200, 409]), reconnected(generate, batch, [200, 409])])
+  assert.equal(results.filter(value => value.error).length, 1)
+  const result = results.find(value => value.state === 'ready')
+  assert.equal(result.original, first.current)
+  assert.notEqual(result.current, first.current)
+  assert.deepEqual(await owner(review), result)
+  const workspace: Workspace = await owner('/workspace')
+  assert.equal(workspace.plans[0].tourReview, 'ready')
+  assert.equal(workspace.plans[0].status, 'preview')
+  assert.equal(workspace.plans.length, 1)
+  const asset = review + '/assets/'
+  for (const key of [result.current, result.original]) {
+    await other(asset + key + '/tour', undefined, 404)
+    await browser()(asset + key + '/plan', undefined, 401)
+    await owner(asset + key + '/download', undefined, 403)
+  }
+  await owner(asset + 'missing/tour', undefined, 404)
+  const original = await owner(asset + result.original + '/tour')
+  const revised = await owner(asset + result.current + '/tour')
+  const readModel = (html: string) => JSON.parse(html.match(/<script id="data" type="application\/json">(.*?)<\/script>/)![1])
+  assert.equal(readModel(original).review, true)
+  assert.deepEqual(readModel(original).floors, reviewHome().floors)
+  const floor = readModel(revised).floors[0] as Home['floors'][number]
+  assert.equal(floor.finish, 'oak')
+  assert.deepEqual(floor.openings.map(entry => entry[0]), ['window', 'slider', 'slider', 'door'])
+  assert.ok(floor.routes[0].every(p => walkTest(floor, true)(...p)))
+  assert.ok(!(await owner(asset + result.original + '/plan')).equals(await owner(route + '/plan')))
+  const communityPath = '/communities/' + site.id
+  const widget = { ids: [id], origin: 'https://example.test' }
+  await owner(route + '/download', undefined, 403)
+  await owner(communityPath + '/widget', widget, 404, 'PUT')
+  await owner(communityPath + '/share', { ids: [id] }, 404)
+  await owner(generate, { version: result.version }, 409)
+  await owner(review + '/remove', { version: result.version, index: 0 }, 409)
+  const followUp = await owner(ask, { ...input, version: result.version, message: 'Can we change the opening?' })
+  assert.equal(followUp.turns.at(-1).followUp, true)
+  assert.deepEqual(followUp.changes, result.changes)
+  await owner(route + '/review', { decision: 'approved' }, 409)
+  await owner(route + '/review', { decision: 'approved', version: result.version }, 409)
+  await owner(route + '/review', { decision: 'approved', version: followUp.version })
+  const download = await owner(route + '/download')
+  assert.equal(readModel(download).review, false)
+  assert.deepEqual(readModel(download).floors[0], floor)
+  assert.doesNotMatch(download, /These rooms look connected/)
+  assert.deepEqual((await owner(communityPath + '/widget', widget, 200, 'PUT')).ids, [id])
+  const link = await owner(communityPath + '/share', { ids: [id] }, 201)
+  assert.doesNotMatch(JSON.stringify(await browser()('/s/' + link.token)), /These rooms look connected|original_asset/)
+  await owner(ask, { ...input, version: followUp.version }, 409)
+})
+
+test('failed and interrupted generation preserve the original and release the included revision for retry', async t => {
+  const { owner, store, route, review, id } = await privatePreview(t)
+  const first = await owner(review + '/ask', { version: 0, message: 'Warm lighting' })
+  const original = await owner(route + '/tour')
+  const run = store.run.bind(store)
+  const failure = t.mock.method(store, 'run', async (sql: string, ...args: (string | number | null | Uint8Array)[]) => {
+    if (sql.includes('UPDATE planstead.plans SET asset=')) throw new Problem(503, 'Test registration failure')
+    return run(sql, ...args)
+  })
+  await owner(review + '/generate', { version: first.version }, 503)
+  failure.mock.restore()
+  const failed = await owner(review)
+  assert.equal(failed.current, first.current)
+  assert.equal(failed.state, 'draft')
+  assert.deepEqual(failed.changes, first.changes)
+  assert.ok((await owner(route + '/tour')) === original)
+  const interrupt = 'UPDATE planstead.tour_reviews SET processing_since=? WHERE plan_id=?'
+  await store.run(interrupt, Date.now(), id)
+  assert.equal((await owner(review)).state, 'generating')
+  assert.equal((await owner('/workspace')).plans[0].tourReview, 'generating')
+  await owner(review + '/generate', { version: failed.version }, 409)
+  await owner(route + '/review', { decision: 'approved', version: failed.version }, 409)
+  await store.run(interrupt, Date.now() - generationTimeout - 1000, id)
+  const retry = await owner(review + '/generate', { version: failed.version })
+  assert.equal(retry.state, 'ready')
+  assert.equal(retry.original, first.current)
+  assert.notEqual(retry.current, first.current)
 })
 
 test('changed drawings invalidate prior reviews and a failed read is retryable', async t => {

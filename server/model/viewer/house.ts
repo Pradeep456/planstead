@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { Floor, Opening, Rect } from '../types.ts'
+import type { Floor, Home, Opening, Rect } from '../types.ts'
 import { batch, type Maps, Shapes } from './materials.ts'
 import { furnish } from './furniture.ts'
 
@@ -13,6 +13,7 @@ function windowFrame(frame: Shapes, width: number, sill: number, lintel: number,
     frame.box('trim', 0, mid + side * height / 2 - .075, 0, width + .25, .15, depth + .17)
   }
   if (slider) {
+    frame.box('pane', 0, .08, 0, width - .12, height - .16, .04)
     frame.box('charcoal', 0, 0, 0, .11, height, .15)
     frame.box('brass', -.14, 2.66, .14, .064, 1.2, .085)
   } else {
@@ -101,14 +102,15 @@ function shell(floor: Floor, upstairs: boolean, cutaway: boolean) {
   const scene = new Shapes()
   const { stairs } = floor
   const height = cutaway ? 3.52 : floor.height
+  const finish = floor.finish ?? 'planks'
   for (const slab of floor.slabs) {
     const [x, z, u, v] = slab
     if (upstairs && stairs && z < stairs[1] && v > stairs[3]) {
-      scene.panel('planks', [x, z, u, stairs[1]], -.25, .25)
-      scene.panel('planks', [x, stairs[1], stairs[0], stairs[3]], -.25, .25)
-      scene.panel('planks', [stairs[2], stairs[1], u, stairs[3]], -.25, .25)
-      scene.panel('planks', [x, stairs[3], u, v], -.25, .25)
-    } else scene.panel('planks', slab, -.25, .25)
+      scene.panel(finish, [x, z, u, stairs[1]], -.25, .25)
+      scene.panel(finish, [x, stairs[1], stairs[0], stairs[3]], -.25, .25)
+      scene.panel(finish, [stairs[2], stairs[1], u, stairs[3]], -.25, .25)
+      scene.panel(finish, [x, stairs[3], u, v], -.25, .25)
+    } else scene.panel(finish, slab, -.25, .25)
   }
   for (const tile of floor.tile) scene.panel('tile', tile, .001, .018)
   if (floor.garage) scene.panel('concrete', floor.garage, .001, .018)
@@ -178,9 +180,12 @@ export function buildLevel(floor: Floor, upstairs: boolean, furnished: boolean, 
   return batch(interior, maps, floor, furnished)
 }
 
-export function lighting(scene: THREE.Scene) {
-  scene.add(new THREE.HemisphereLight('#fffdf8', '#ffebd6', 2.57))
-  const sun = new THREE.DirectionalLight('#fff5ea', 1.47)
+export function lighting(scene: THREE.Scene, preset?: Home['lighting']) {
+  const warm = preset === 'warm'
+  const sky = preset === 'bright' ? 3.1 : preset === 'soft' ? 2.28 : 2.57
+  scene.add(new THREE.HemisphereLight(warm ? '#ffe9cc' : '#fffdf8', '#ffebd6', sky))
+  const sun = new THREE.DirectionalLight(warm ? '#ffc492' : '#fff5ea',
+    preset === 'bright' ? 2.05 : preset === 'soft' ? .79 : 1.47)
   sun.position.set(-5, 8, -4)
   scene.add(sun)
   const fill = new THREE.DirectionalLight('#f0f7ff', .52)

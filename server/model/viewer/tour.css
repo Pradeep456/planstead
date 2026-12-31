@@ -141,3 +141,14 @@ pre { white-space: pre-wrap; font-size: 12px; }
   #modes i { display: none; }
   #step, #zoom { bottom: 68px; }
 }
+.review.pinning #move, .review.pinning #step, .review.pinning #map { display: none; }
+@media (max-height: 475px) {
+  .review #roomCard { display: none; }
+  .review .tools { top: 0; right: 0; }
+  .review #modes button { height: 34px; min-height: 34px; }
+  .review #step, .review #zoom { bottom: 58px; }
+  .review #move { width: 69px; height: 69px; bottom: 58px; }
+  .review #move span { width: 34px; height: 34px; }
+  .review.overhead #zoom { padding: 1px; }
+  .review.overhead #zoom button { padding-inline: 6px; min-width: 32px; }
+}

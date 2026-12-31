@@ -49,14 +49,14 @@ async function viewerAssets() {
 
 let assets: ReturnType<typeof viewerAssets> | undefined
 
-export async function offlineTour(home: Home, fallback: Buffer) {
+export async function offlineTour(home: Home, fallback: Buffer, review = false) {
   assets ??= viewerAssets().catch(error => { assets = undefined; throw error })
   const { template, textures, ...parts } = await assets
   // Drawing labels are untrusted. Escape both HTML attributes and the JSON
   // script boundary. Only the bundled viewer contributes executable code.
   const fields: Record<string, string> = {
     ...parts, name: escape(home.info.name), fallback: webp(fallback),
-    data: JSON.stringify({ ...home, textures }).replaceAll('<', '\\u003c')
+    data: JSON.stringify({ ...home, textures, review }).replaceAll('<', '\\u003c')
   }
   return compress(template.replace(/{{(\w+)}}/g, (_, name) => fields[name]))
 }

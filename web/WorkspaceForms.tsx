@@ -1,10 +1,9 @@
 import { useState, type FormEvent } from 'react'
-import { ArrowRight, CheckCircle2, CloudUpload, FileText, Library, Link2, Plus, Trash2 } from 'lucide-react'
+import { ArrowRight, CloudUpload, FileText, Library, Link2, Plus, Trash2 } from 'lucide-react'
 import type { BuilderPlan, Community, FAQ } from '../shared.ts'
 import { maxPdfBytes, monthlyPrice, monthlyQuestions } from '../shared.ts'
-import { Alert, formatArea, Modal, ModelNotes, Summary, Tour } from './ui'
+import { Alert, formatArea, Modal } from './ui'
 import { api, uploadPdf, useAction } from './api'
-import { DrawingNotes } from './Vision'
 
 export function CommunityForm({ current, path, saved }: {
   current?: Community; path: string; saved: (id: string) => Promise<void>
@@ -124,46 +123,5 @@ export function AddPlan({ path, existing, close, finish }: {
         {busy ? (mode === 'url' ? 'Finding floor plans…' : 'Working…') : mode === 'pdf' ? 'Submit for review' : mode === 'url' ? 'Find floor plans' : 'Add to community'}<ArrowRight/>
       </button>
     </form>
-  </Modal>
-}
-
-export function Review({ plan, path, finish, close, startInTour }: {
-  plan: BuilderPlan; path: string; finish: (message: string) => Promise<void>; close: () => void
-  startInTour?: boolean
-}) {
-  const { error, run, busy } = useAction()
-  const [tour, setTour] = useState(Boolean(startInTour))
-  const [editing, setEditing] = useState(false)
-  const [feedback, setFeedback] = useState('')
-  function save(decision: 'approved' | 'changes') {
-    void run(async () => {
-      await api(path + '/plans/' + plan.id + '/review', { decision, feedback })
-      await finish(decision === 'approved' ? 'Plan approved. Your tour is ready to download.' : 'Change request saved.')
-    })
-  }
-  if (tour) return <Tour current={plan} plans={[plan]} base={'/api' + path} close={() => setTour(false)}
-    action={() => <button className="link-btn" onClick={() => setTour(false)}>Review <ArrowRight/></button>}/>
-  return <Modal title={plan.name} close={close}>
-    <div className="stack">
-      <img className="review-image" src={'/api' + path + '/plans/' + plan.id + '/plan'} alt="Floor plan"/>
-      <Summary plan={plan}/>
-      {plan.areas && <small>{formatArea(plan.areas.carpet)} RERA carpet area · {formatArea(plan.areas.balcony)} outdoors</small>}
-      {plan.modelNote && <p className="muted">{plan.modelNote}</p>}
-      <DrawingNotes plan={plan}/>
-      <button className="btn outline" onClick={() => setTour(true)}>Preview walkthrough <ArrowRight/></button>
-      {plan.page && <ModelNotes plans={[plan]}/>}
-      {editing ? <>
-        <label>Requested changes<textarea value={feedback} rows={3} maxLength={1500}
-          onChange={e => setFeedback(e.target.value)} placeholder="What should the modeling team change?"/></label>
-        <button className="btn" disabled={busy || !feedback.trim()} onClick={() => save('changes')}>Send feedback</button>
-      </> : <>
-        <small>Check measurements, openings and finishes. Approval unlocks download and makes the tour eligible for sharing and website chat.</small>
-        <div className="row spread">
-          <button className="link-btn" disabled={busy} onClick={() => setEditing(true)}>Request changes</button>
-          <button className="btn" disabled={busy} onClick={() => save('approved')}><CheckCircle2/>Approve</button>
-        </div>
-      </>}
-      <Alert message={error}/>
-    </div>
   </Modal>
 }
