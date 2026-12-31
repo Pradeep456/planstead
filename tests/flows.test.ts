@@ -714,7 +714,7 @@ test('a selected PDF layout creates one private preview and requires separate to
   const modeled = { scope: plan.id, revision: converted.revision, notes: edit.notes }
   await owner(review, { ...modeled, notes: edit.notes.replace('10\'', '13\'') }, 409, 'PUT')
   await owner(review, { ...modeled, notes: '' }, 409, 'PUT')
-  const extra = await owner(review, { ...modeled, notes: edit.notes + '\nThe entry faces west.' }, 200, 'PUT')
+  const extra = await owner(review, { ...modeled, notes: edit.notes + '  \nThe entry faces west.' }, 200, 'PUT')
   assert.ok(extra.notes[plan.id].endsWith('The entry faces west.'))
   await owner(review, { ...modeled, revision: extra.revision }, 200, 'PUT')
   const route = '/plans/' + plan.id

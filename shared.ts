@@ -68,7 +68,8 @@ export function modelNotes(drawing: Drawing, notes: string) {
   const extra: string[] = []
   const prefix = drawingPrefix(drawing)
   for (const line of notes.split(/\r?\n/)) {
-    if (drawing.rooms.some(room => line.startsWith(prefix + room.label + ' measures '))) sizes.push(line)
+    const trimmed = line.trim()
+    if (drawing.rooms.some(room => trimmed.startsWith(prefix + room.label + ' measures '))) sizes.push(trimmed)
     else extra.push(line)
   }
   return { sizes: sizes.join('\n'), extra: extra.join('\n').trim() }
