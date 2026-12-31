@@ -600,7 +600,10 @@ test('PDF measurements share explicit units across axes and retain alternate wid
 })
 
 test('fractional inches disambiguate variants without splitting an axis', () => {
-  for (const size of ['10′ 5 1/2″ × 12′', '10′-5-1/2″ × 12′', '10′5½″ × 12′', '10 ft 5 1/2 inches by 12 ft']) {
+  for (const size of [
+    '10′ 5 1/2″ × 12′', '10′-5-1/2″ × 12′', '10′5½″ × 12′', '10 ft 5 1/2 inches by 12 ft',
+    '10′ 5 1/2 × 12′', '10′5½ x 12′', '10 ft 5 1/2 in. x 12 ft'
+  ]) {
     assert.ok(distinguishesVariant(size, '10′5.5″ × 12′', '10′5¼″ × 12′'))
     assert.ok(!distinguishesVariant(size, size, '10′5.5″ × 12′'))
   }
