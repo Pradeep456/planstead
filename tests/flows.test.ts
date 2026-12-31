@@ -906,6 +906,15 @@ test('door comparisons keep preview details and check shared material claims aga
     'The preview has an entry. The PDF shows a glass kitchen door. That doorway is wider in the preview.', entry)
   assert.doesNotMatch(dependent, /glass|wider/i)
   assert.ok(dependent.includes('The preview has an entry.'))
+  for (const comparison of [
+    'This opening between Dining and Sit Out has the same glass finish in the preview.',
+    'This opening between Dining and Sit Out has a matching material in the preview.',
+    'The preview also shows a glass door.',
+    'The preview uses the same finish.'
+  ]) {
+    const grounded = drawingReply(question, 'The PDF shows a glass door. ' + comparison, entry, true)
+    assert.equal(grounded, 'The saved opening notes say “' + entry + '”')
+  }
   for (const observation of [
     'This preview shows a solid partition.',
     'That revised tour has a glass slider.',

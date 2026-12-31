@@ -105,8 +105,15 @@ function standaloneClaim(clause: string) {
   return text.charAt(0).toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? '' : '.')
 }
 
-// A named source or a doorway located by both rooms can stand alone.
-// "That doorway is wider in the preview" still needs the previous sentence.
+// Even an explicitly located opening depends on the preceding claim when
+// its finish is described relative to that claim ("the same glass").
+function comparesMaterial(clause: string) {
+  return /\b(?:same|identical|match(?:es|ing)?|likewise|also|too|as well)\b/i.test(clause) &&
+    (material.test(clause) || /\b(?:materials?|finishes|finish)\b/i.test(clause))
+}
+
+// "That doorway is wider in the preview" needs the previous sentence to
+// locate the doorway. Naming both rooms identifies it independently.
 function continuesClaim(clause: string) {
   if (/^(?:it|its|they|their)\b/i.test(clause)) return true
   if (!/^(?:this|that|these|those)\b/i.test(clause)) return false
@@ -134,7 +141,7 @@ export function drawingReply(message: string, reply: string, openingNotes?: stri
     const continuation = continuesClaim(clause)
     // A removed doorway and the one in the saved notes may be different.
     // Keep dependent sentences with their subject, including pronoun chains.
-    if (omittedSubject && continuation) return false
+    if (omittedSubject && (continuation || comparesMaterial(clause))) return false
     if (drawingReference.test(clause)) aboutDrawing = true
     else if (previewReference.test(clause)) aboutDrawing = false
     else if (!continuation) aboutDrawing = drawingQuestion
