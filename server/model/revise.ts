@@ -4,7 +4,7 @@ import { offlineTour } from './archive.ts'
 import { withRoutes } from './guide.ts'
 import { thumbnail } from './thumbnail.ts'
 import type { Floor, Home, Position, Rect } from './types.ts'
-import { bounds, contains } from './walk.ts'
+import { bounds, canPin, contains } from './walk.ts'
 
 export const operations = [
   'bright', 'warm', 'soft', 'oak', 'stone', 'remove', 'shrink', 'turn', 'window', 'slider', 'glass', 'partition'
@@ -31,9 +31,7 @@ export function selectedLocation(home: Home, point?: ReviewPoint) {
   const label = home.floors.length > 1 ? floor.label + ' · ' : ''
   if (!pin) return { floor, level, location: label + (point ? floor.rooms[point.room][0] : 'Whole plan') }
   const [x, z] = pin
-  if (!floor.slabs.some(([a, b, u, v]) => contains([a - .5, b - .5, u + .5, v + .5], x, z))) {
-    throw new Problem(400, 'Place the pin on this floor.')
-  }
+  if (!canPin(floor, x, z)) throw new Problem(400, 'Place the pin on this floor.')
   const hit = ([a, b, u, v]: Rect) => contains([a - .12, b - .12, u + .12, v + .12], x, z)
   // A rug can be underneath a furnishing. Prefer the object above it.
   const onItem = ([, a, b, u, v]: Floor['items'][number]) => hit([a, b, u, v])

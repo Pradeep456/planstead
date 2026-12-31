@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { Home, Position } from '../types.ts'
-import { walkTest } from '../walk.ts'
+import { canPin, walkTest } from '../walk.ts'
 import { loadTextures } from './materials.ts'
 import { buildLevel, lighting } from './house.ts'
 import { entranceView, eyeCamera, overhead, viewpoint, type Pose } from './camera.ts'
@@ -254,7 +254,7 @@ async function start() {
     ray.setFromCamera(new THREE.Vector2(x / view.clientWidth * 2 - 1, 1 - y / view.clientHeight * 2), camera)
     if (pinning && shell) {
       const hit = ray.intersectObject(shell.group, true)[0]
-      if (!hit) return
+      if (!hit || !canPin(floor, hit.point.x, hit.point.z)) return
       stop()
       pinning = false
       view.style.cursor = ''

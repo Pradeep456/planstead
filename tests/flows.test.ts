@@ -12,7 +12,7 @@ import { Box3, Vector3 } from 'three'
 import { createApp } from '../server/app.ts'
 import { saveSource } from '../server/builder.ts'
 import { drawingUrls, listings } from '../server/catalog.ts'
-import { walkTest } from '../server/model/walk.ts'
+import { canPin, walkTest } from '../server/model/walk.ts'
 import { withRoutes } from '../server/model/guide.ts'
 import { offlineTour } from '../server/model/archive.ts'
 import { entranceView } from '../server/model/viewer/camera.ts'
@@ -974,6 +974,9 @@ test('all four exterior edges face inward and open only for a clear crossing to 
     const entrance = floor.entrance!
     assert.deepEqual(entrance.inward, [dx, dz])
     const [center, landing] = entrance.path
+    assert.ok(!canPin(floor, center[0] - 1.58 * dx, center[1] - 1.58 * dz))
+    assert.ok(canPin(floor, center[0] - .16 * dx, center[1] - .16 * dz))
+    assert.ok(canPin(floor, ...landing))
     const start = entranceView(entrance, 0)
     assert.equal(start.angle, 0)
     assert.ok((center[0] - start.pose.x) * dx + (center[1] - start.pose.z) * dz > 0)
