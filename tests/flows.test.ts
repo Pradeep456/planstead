@@ -918,11 +918,21 @@ test('explicit divider rooms take precedence over room numbers printed on a draw
   assert.match(edits[0].label, /Dining and Sit Out/)
   assert.deepEqual(edits[0].region, [9.88, .4, 10.12, 11.6])
   home.floors[0].rooms.push(['Sit Out', 16, 9, 12, 9])
-  const ambiguous = await discuss(store, 'owner', 'plan', home, [], [], {
-    message: 'Add sliding glass between Dining and Sit Out.'
+  for (const suffix of ['', ' please', ' where I pinned', ', and use warmer lighting']) {
+    const ambiguous = await discuss(store, 'owner', 'plan', home, [], [], {
+      message: 'Add sliding glass between Dining and Sit Out' + suffix + '.'
+    }, false)
+    assert.deepEqual(ambiguous.edits, [], suffix)
+    assert.match(ambiguous.turn.reply, /Which two rooms/)
+  }
+
+  home.floors[0].rooms[2][0] = 'Study, East'
+  home.floors[0].rooms[3][0] = 'Study'
+  const fullName = await discuss(store, 'owner', 'plan', home, [], [], {
+    message: 'Add sliding glass between Dining and Study, East, and use warmer lighting.',
+    point: { level: 0, room: 1, pin: [10, 6] }
   }, false)
-  assert.deepEqual(ambiguous.edits, [])
-  assert.match(ambiguous.turn.reply, /Which two rooms/)
+  assert.equal(fullName.edits[0]?.key, '0:divider:2:3')
 
   // The brochure calls the guest room Bedroom 2. A distinct room named
   // Bedroom must not override an otherwise correct suggestion for Guest.

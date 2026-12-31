@@ -149,25 +149,30 @@ function namedDividerRooms(floor: Floor, message: string) {
     .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/^the /, '')
   const parts = message.split(/\bbetween\b/i)
   if (parts.length !== 2) return
-  // Only override a suggestion for two full names. The drawing's "Bedroom 2"
-  // might be called "Guest" in the model even if it also has a "Bedroom".
-  const phrase = parts[1].split(/[,;.!?]|\s+at (?:this|the|my) pin\b/i, 1)[0]
-  const pair = normalize(phrase)
+  // Punctuation can be part of a room name. Match the complete floor labels
+  // first, before interpreting any words left over as instructions.
+  const pair = normalize(parts[1])
   const names = floor.rooms.map(([name]) => normalize(name))
-  const matches: { target: number; other: number }[] = []
+  const matches: { target: number; other: number; suffix: string }[] = []
   names.forEach((first, i) => {
     const prefix = first + ' and '
     if (!first || !pair.startsWith(prefix)) return
     const rest = pair.slice(prefix.length).replace(/^the /, '')
     names.forEach((second, j) => {
-      if (second && rest === second) matches.push({ target: i + 1, other: j + 1 })
+      if (!second || (rest !== second && !rest.startsWith(second + ' '))) return
+      matches.push({ target: i + 1, other: j + 1, suffix: rest.slice(second.length).trim() })
     })
   })
-  const [match] = matches
-  if (match && (match.target === match.other || matches.length > 1)) {
+  const [match, next] = matches.sort((a, b) => a.suffix.length - b.suffix.length)
+  if (!match) return
+  const { target, other, suffix } = match
+  if (target === other || suffix === next?.suffix) {
     throw new Problem(422, 'Which two rooms should the divider separate? Use their full names including any room numbers.')
   }
-  return match
+  // Unrecognized trailing words could qualify the name (Bedroom 2, Bedroom
+  // East). Never replace a proposed room with just a prefix of that name.
+  if (suffix && !/^(?:please|at (?:this|the|my) pin|where I pinned|and (?:use|add|make|turn|remove|warm|soft|bright))\b/i.test(suffix)) return
+  return { target, other }
 }
 
 // The model may infer a material from a line on the sheet. Require the
