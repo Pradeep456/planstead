@@ -844,7 +844,11 @@ test('door comparisons keep preview details and check shared material claims aga
   const grounded = drawingReply('What does the preview show at this door?', mixed, notes)
   assert.ok(grounded.includes(notes))
   assert.doesNotMatch(grounded, /glass/i)
-  assert.match(grounded, /^The preview shows a doorway\. /)
+  assert.match(grounded, /The preview shows a doorway\./)
+  const sequence = 'The preview has a doorway. The drawing shows a glass door. It leads to a balcony.'
+  const corrected = drawingReply(question, sequence, notes)
+  assert.doesNotMatch(corrected, /glass/i)
+  assert.match(corrected, /^The preview has a doorway\. .*Central doorway.* It leads to a balcony\./)
 })
 
 function reviewHome(): Home {

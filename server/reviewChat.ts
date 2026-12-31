@@ -103,19 +103,26 @@ export function drawingReply(message: string, reply: string, openingNotes?: stri
   let aboutDrawing = drawingQuestion
   let aboutOpening = false
   const claims = reply.split(/(?<=[.!?])\s+/).flatMap(sourceClaims)
-  const supported = claims.filter(clause => {
+  const checked = claims.map(clause => {
     if (drawingReference.test(clause)) aboutDrawing = true
     else if (previewReference.test(clause)) aboutDrawing = false
     else if (!/^(?:it|its|they|their|this|that|these|those)\b/i.test(clause)) aboutDrawing = drawingQuestion
     aboutOpening = openingReference.test(clause) || (aboutOpening && refersBack.test(clause))
-    if (!aboutDrawing || clause.endsWith('?') || !material.test(clause)) return true
-    return !aboutOpening && !openingReference.test(message)
+    if (!aboutDrawing || clause.endsWith('?') || !material.test(clause)) return clause
+    if (!aboutOpening && !openingReference.test(message)) return clause
+    return null
   })
-  if (supported.length === claims.length) return reply
+  if (!checked.includes(null)) return reply
   const evidence = openingNotes
-    ? 'The saved opening notes say “' + openingNotes + '” Please confirm the material you want in the preview.'
+    ? 'The saved opening notes say “' + openingNotes + '”' + (/[.!?]$/.test(openingNotes) ? '' : '.')
     : 'I can’t verify the opening material from this drawing.'
-  return [...supported.map(standaloneClaim), evidence].join(' ')
+  // Keep the citation before any sentence referring back to the drawing.
+  const corrected = checked.flatMap((clause, i) => {
+    if (clause !== null) return [standaloneClaim(clause)]
+    return checked[i - 1] === null ? [] : [evidence]
+  })
+  if (openingNotes) corrected.push('Please confirm the material you want in the preview.')
+  return corrected.join(' ')
 }
 
 function directRequest(message: string): Suggestion | undefined {
