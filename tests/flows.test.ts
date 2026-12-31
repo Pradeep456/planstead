@@ -812,7 +812,31 @@ test('a selected PDF layout creates one private preview and requires separate to
     version: center.version, message: 'Compare the door in the PDF and the preview.'
   })
   assert.equal(compared.turns.at(-1).reply, comparison)
-  await owner(route + '/review', { decision: 'approved', version: compared.version })
+
+  // Older plans link the approved reading to the tour but have no saved crop.
+  // If a fresh isolation fails, never attach an uncertain image to the reply.
+  const legacy: PlanReading = converted.analysis
+  assert.equal(legacy.levels[0].planId, plan.id)
+  delete legacy.levels[0].crop
+  legacy.levels[1].openings = 'An unrelated window'
+  await store.run('UPDATE planstead.plan_reviews SET analysis=? WHERE target=?', JSON.stringify(legacy), source.id)
+  store.gemini = {
+    model: 'review-test',
+    async generate({ text, files }) {
+      const context = JSON.parse(text)
+      if (context.name) return { match: false }
+      assert.equal(files.length, 0)
+      assert.doesNotMatch(text, /An unrelated window/)
+      return { reply: 'The saved notes say ' + context.openingNotes + '.', suggestions: [] }
+    }
+  }
+  const legacyFollowUp = await owner(route + '/revision/ask', {
+    version: compared.version, message: 'What is it made of?'
+  })
+  assert.equal(legacyFollowUp.turns.at(-1).reference, west.reference)
+  assert.ok(legacyFollowUp.turns.at(-1).reply.includes(west.openings))
+  assert.deepEqual(legacyFollowUp.changes, [])
+  await owner(route + '/review', { decision: 'approved', version: legacyFollowUp.version })
   const approved = await owner(review, {})
   await owner(review, { ...modeled, revision: approved.revision, notes: roomLines(west)[0] }, 409, 'PUT')
   assert.equal(await owner(route + '/download'), preview)
