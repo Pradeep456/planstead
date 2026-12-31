@@ -101,14 +101,19 @@ function sourceClaims(sentence: string) {
 }
 
 function standaloneClaim(clause: string) {
-  const text = clause.replace(/^(?:while|whereas|but|and|yet)\s+/i, '').replace(/[,;]$/, '')
+  let text = clause.replace(/^(?:while|whereas|but|and|yet)\s+/i, '').replace(/[,;]$/, '')
+  // An additive word can link two distinct finishes. Keep the preview's own
+  // description without implying its material was confirmed by the PDF.
+  if (previewReference.test(text) && material.test(text)) {
+    text = text.replace(/\b(?:also|likewise),?\s+/i, '').replace(/,?\s+(?:too|as well)(?=[.!?]?$)/i, '')
+  }
   return text.charAt(0).toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? '' : '.')
 }
 
 // Even an explicitly located opening depends on the preceding claim when
 // its finish is described relative to that claim ("the same glass").
 function comparesMaterial(clause: string) {
-  return /\b(?:same|identical|match(?:es|ing)?|likewise|also|too|as well)\b/i.test(clause) &&
+  return /\b(?:same|identical|match(?:es|ing)?)\b/i.test(clause) &&
     (material.test(clause) || /\b(?:materials?|finishes|finish)\b/i.test(clause))
 }
 
