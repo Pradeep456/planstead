@@ -935,11 +935,13 @@ test('explicit divider rooms take precedence over room numbers printed on a draw
 
   home.floors[0].rooms[2][0] = 'Study, East'
   home.floors[0].rooms[3][0] = 'Study'
-  const fullName = await discuss(store, 'owner', 'plan', home, [], [], {
-    message: 'Add sliding glass between Dining and Study, East, and use warmer lighting.',
-    point: { level: 0, room: 1, pin: [10, 6] }
-  }, false)
-  assert.equal(fullName.edits[0]?.key, '0:divider:2:3')
+  for (const suffix of [', and use warmer lighting.', ', then use warmer lighting.', '. Brighten the room.', ' and change the floor.']) {
+    const fullName = await discuss(store, 'owner', 'plan', home, [], [], {
+      message: 'Add sliding glass between Dining and Study, East' + suffix,
+      point: { level: 0, room: 1, pin: [10, 6] }
+    }, false)
+    assert.equal(fullName.edits[0]?.key, '0:divider:2:3', suffix)
+  }
 
   // The brochure calls the guest room Bedroom 2. A distinct room named
   // Bedroom must not override an otherwise correct suggestion for Guest.

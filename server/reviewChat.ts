@@ -173,9 +173,15 @@ function namedDividerRooms(floor: Floor, message: string) {
   if (target === other || suffix === next?.suffix) {
     throw new Problem(422, 'Which two rooms should the divider separate? Use their full names including any room numbers.')
   }
-  // Unrecognized trailing words could qualify the name (Bedroom 2, Bedroom
-  // East). Never replace a proposed room with just a prefix of that name.
-  if (suffix && !/^(?:please|at (?:this|the|my) pin|where I pinned|and (?:use|add|make|turn|remove|warm|soft|bright))\b/i.test(suffix)) return
+  // A new clause can request any other edit. Check the separator after the
+  // matched name, not one inside it ("Study, East, then ..."). Without a
+  // boundary, trailing words could still qualify the room ("Bedroom East").
+  if (suffix && !/^(?:and|then|also|please|at (?:this|the|my) pin|where I pinned)\b/i.test(suffix)) {
+    const separators = parts[1].matchAll(/[,;.!?\n]+/g)
+    const separate = Array.from(separators).some(boundary =>
+      normalize(parts[1].slice(boundary.index + boundary[0].length)) === suffix)
+    if (!separate) return
+  }
   return { target, other }
 }
 
