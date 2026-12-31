@@ -27,15 +27,17 @@ function approach(floor: Floor, first: Position, connect: (a: Position, b: Posit
   const crossing = walkTest(floor, true, entry)
   const closed = walkTest(floor, true)
   const distance = Math.min(3.75, Math.max(1.5, (first[axis] - center[axis]) * sign))
-  let landing: Position | undefined
+  const landings: Position[] = []
   for (let step = 0; step <= distance; step += .0625) {
     const point = offset(sign * step)
     if (!crossing(...point)) break
-    if (step >= 1.25 && closed(...point)) landing = point
+    if (step >= 1.25 && closed(...point)) landings.push(point)
   }
-  if (!landing) return
-  const route = connect(landing, first)
-  if (route) return { opening: floor.openings.indexOf(entry), inward, path: [center, ...route] }
+  // A clear point can round to a blocked cell on the coarser route grid.
+  for (const landing of landings.reverse()) {
+    const route = connect(landing, first)
+    if (route) return { opening: floor.openings.indexOf(entry), inward, path: [center, ...route] }
+  }
 }
 
 // Compute a clearance-checked route between successive room cameras. Both

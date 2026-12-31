@@ -1005,6 +1005,21 @@ test('all four exterior edges face inward and open only for a clear crossing to 
   assert.equal(withRoutes(base).entrance, undefined)
 })
 
+test('the entrance takes a shorter step when the nearest route cell would hit furniture', () => {
+  const [base] = reviewHome().floors
+  const floor = withRoutes({
+    ...base, walls: [], openings: [['entry', -.16, 4, .16, 8]],
+    rooms: [['Dining', 8, 6, 9, 6]], items: [['chair', 4.45, 5, 6, 7]]
+  })
+  const open = walkTest(floor, true)
+  assert.ok(open(3.6875, 6) && !open(3.75, 6))
+  assert.ok(floor.entrance)
+  const [, landing, ...route] = floor.entrance.path
+  assert.ok(landing[0] < 3.6875 && open(...landing))
+  assert.ok(route.every(point => open(...point)))
+  assert.deepEqual(route.at(-1), [8, 6])
+})
+
 test('an older generated tour gains the same entrance in review, buyer links and offline downloads', async t => {
   const { browser, store } = await fixture(t)
   const owner = browser()
