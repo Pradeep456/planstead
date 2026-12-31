@@ -2,6 +2,7 @@ import sharp from 'sharp'
 import type { Drawing } from '../../shared.ts'
 import { Problem } from '../store.ts'
 import { withRoutes } from './guide.ts'
+import { dimensionsInFeet } from './dimensions.ts'
 import type { Sheet } from './pdfSheet.ts'
 import { wallRuns } from './trace.ts'
 import type { Floor, Item, Position, Rect, View } from './types.ts'
@@ -10,22 +11,14 @@ import { walkTest } from './walk.ts'
 const unreadable = () => new Problem(422,
   'Could not trace a walkable layout. Check the drawing and scale, or upload a clearer single-layout PDF.')
 
-function feet(raw: string) {
-  const value = raw.trim().toLowerCase()
-  const metric = value.match(/^([\d.]+)\s*(mm|cm|m)$/)
-  if (metric) return Number(metric[1]) / ({ mm: 304.8, cm: 30.48, m: .3048 }[metric[2]]!)
-  const imperial = value.match(/^([\d.]+)\s*(?:ft|['’′])\s*-?\s*(?:([\d.]+)\s*(?:in|["”″])?)?$/)
-  return imperial ? Number(imperial[1]) + Number(imperial[2] || 0) / 12 : 0
-}
-
 // Use the estimated width for raster resolution only. Measure across the
 // ink on either side of each room label and look for agreement between
 // independent spans. An open-plan room can extend far past its listed size.
 function drawingScale(walls: Rect[], bounds: Rect, drawing: Drawing, markers: Map<number, Position>, estimate: number) {
   const scales: number[] = []
   for (const [index, point] of markers) {
-    const dimensions = drawing.rooms[index]?.value.split(/[x×]/i)
-    if (dimensions?.length !== 2) continue
+    const dimensions = dimensionsInFeet(drawing.rooms[index]?.value || '')
+    if (!dimensions) continue
     for (const axis of [0, 1]) {
       const across = 1 - axis
       let low = bounds[axis], high = bounds[axis + 2]
@@ -34,7 +27,7 @@ function drawingScale(walls: Rect[], bounds: Rect, drawing: Drawing, markers: Ma
         if (wall[axis + 2] <= point[axis]) low = Math.max(low, wall[axis + 2])
         if (wall[axis] >= point[axis]) high = Math.min(high, wall[axis])
       }
-      const candidates = dimensions[axis].split('/').map(feet).filter(length => length >= 3)
+      const candidates = dimensions[axis].filter(length => length >= 3)
       const values = candidates.map(length => (high - low) / length)
       const closest = values.sort((a, b) => Math.abs(a - estimate) - Math.abs(b - estimate))[0]
       if (Math.abs(closest / estimate - 1) < .3) scales.push(closest)

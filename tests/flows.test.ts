@@ -20,6 +20,7 @@ import { getSession } from '../web/chatSession.ts'
 import { layoutKey, roomLines, type PlanReading, type Workspace } from '../shared.ts'
 import { readyLayouts } from '../server/pdfReview.ts'
 import { renderSheet } from '../server/model/pdfSheet.ts'
+import { dimensionsInFeet } from '../server/model/dimensions.ts'
 
 const supabase = process.env.PLANSTEAD_SUPABASE_TESTS === '1'
 
@@ -583,6 +584,20 @@ const layouts: PlanReading = {
     rooms: [{ label: 'Living room', value: "10' x 19'6\"" }, { label: 'Bedroom', value: "10' x 19'6\"" }]
   }))
 }
+
+test('PDF measurements share explicit units across axes and retain alternate widths', () => {
+  for (const size of ['10 by 12 ft', '10 ft × 12 ft', '10′ × 12′', '10\'-0" x 12\'0"']) {
+    assert.deepEqual(dimensionsInFeet(size), [[10], [12]])
+  }
+  assert.deepEqual(dimensionsInFeet('6′6″/4′3″ × 21′5″'), [[6.5, 4.25], [21 + 5 / 12]])
+  for (const size of ['3500 x 4200 mm', '3.5 m × 4.2 m']) {
+    const [width, depth] = dimensionsInFeet(size)!
+    assert.ok(Math.abs(width[0] - 3.5 / .3048) < .0001)
+    assert.ok(Math.abs(depth[0] - 4.2 / .3048) < .0001)
+  }
+  assert.equal(dimensionsInFeet('10 x 12'), undefined)
+  assert.equal(dimensionsInFeet('3 x 4 m approx'), undefined)
+})
 
 test('only unique, unmodified room selections recover an earlier PDF approval', async () => {
   const [west, east] = layouts.levels

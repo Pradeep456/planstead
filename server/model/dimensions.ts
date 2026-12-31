@@ -1,0 +1,26 @@
+const feetPerUnit = { ft: 1, in: 1 / 12, mm: 1 / 304.8, cm: 1 / 30.48, m: 1 / .3048 }
+type Unit = keyof typeof feetPerUnit
+
+// Parse both axes together because a single trailing unit can apply to the
+// whole dimension. Preserve alternate widths and depths in printed order.
+export function dimensionsInFeet(size: string) {
+  const axes = size.toLowerCase().replace(/[’′']/g, ' ft ').replace(/[”″"]/g, ' in ')
+    .replace(/\b(?:feet|foot)\b/g, 'ft').replace(/\binch(?:es)?\b/g, 'in')
+    .split(/x|×|\bby\b/).map(axis => axis.split('/'))
+  if (axes.length !== 2) return
+  const parts = axes.flat().map(raw =>
+    raw.trim().match(/^(\d+(?:\.\d+)?)\s*(?:(ft|in|mm|cm|m)(?:\s*-?\s*(\d+(?:\.\d+)?)\s*(?:in)?)?)?$/))
+  const units = new Set(parts.flatMap(part => part?.[2] ? [part[2]] : []))
+  const shared = units.size === 1 ? [...units][0] : undefined
+  const values: number[] = []
+  for (const part of parts) {
+    if (!part) return
+    const unit = (part[2] || shared) as Unit | undefined
+    if (!unit || (part[3] && (unit !== 'ft' || Number(part[3]) >= 12))) return
+    const feet = Number(part[1]) * feetPerUnit[unit] + Number(part[3] || 0) / 12
+    if (!Number.isFinite(feet) || feet <= 0) return
+    values.push(feet)
+  }
+  const split = axes[0].length
+  return [values.slice(0, split), values.slice(split)]
+}
