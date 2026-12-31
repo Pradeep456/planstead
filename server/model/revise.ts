@@ -112,6 +112,10 @@ const descriptions = {
   glass: 'Sliding glass divider', partition: 'Solid divider'
 }
 
+export function dividerKey(level: number, target: number, other: number) {
+  return [level, 'divider', Math.min(target, other), Math.max(target, other)].join(':')
+}
+
 export function propose(home: Home, point: ReviewPoint | undefined, suggestion: Suggestion): Edit {
   const { floor, level, item, opening } = selectedLocation(home, point)
   const { kind, target, other } = suggestion
@@ -123,7 +127,7 @@ export function propose(home: Home, point: ReviewPoint | undefined, suggestion: 
   if (kind === 'glass' || kind === 'partition') {
     const region = divider(floor, suggestion, point?.pin)
     const rooms = floor.rooms[target - 1][0] + ' and ' + floor.rooms[other - 1][0]
-    return { ...edit, room: target - 1, region, key: [level, 'divider', Math.min(target, other), Math.max(target, other)].join(':'),
+    return { ...edit, room: target - 1, region, key: dividerKey(level, target, other),
       label: scope + label + ' between ' + rooms + ' with a 3½ ft center passage' }
   }
   const glazing = kind === 'window' || kind === 'slider'

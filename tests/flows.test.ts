@@ -23,7 +23,7 @@ import { SupabaseFiles } from '../server/storage.ts'
 import { savePreview, stage } from '../server/files.ts'
 import { discoverLinks, projectUrl, publicAddress } from '../server/intake.ts'
 import { getSession } from '../web/chatSession.ts'
-import { layoutKey, roomLines, withoutSupersededDrafts, type PlanReading, type Workspace } from '../shared.ts'
+import { layoutKey, roomLines, withoutSupersededDrafts, type PlanReading, type ReviewPoint, type Workspace } from '../shared.ts'
 import { distinctRooms, readyLayouts, verifiedDrawing } from '../server/pdfReview.ts'
 import { discuss, drawingReply } from '../server/reviewChat.ts'
 import { cropDrawing, renderSheet } from '../server/model/pdfSheet.ts'
@@ -681,7 +681,7 @@ test('only unique, unmodified room selections recover an earlier PDF approval', 
 test('a selected PDF layout creates one private preview and requires separate tour approval', async t => {
   const { store, browser } = await fixture(t)
   const owner = browser(), other = browser(), buyer = browser()
-  await owner('/signup', account(), 201)
+  const builder = await owner('/signup', account(), 201)
   await other('/signup', account(), 201)
   const { id } = await owner('/communities', community, 201)
   const path = '/communities/' + id
@@ -827,6 +827,7 @@ test('a selected PDF layout creates one private preview and requires separate to
       if (context.name) return { match: false }
       assert.equal(files.length, 0)
       assert.doesNotMatch(text, /An unrelated window/)
+      if (context.applied) return { reply: 'Both the drawing and the revised preview show a glass door.', suggestions: [] }
       return { reply: 'The saved notes say ' + context.openingNotes + '.', suggestions: [] }
     }
   }
@@ -836,6 +837,24 @@ test('a selected PDF layout creates one private preview and requires separate to
   assert.equal(legacyFollowUp.turns.at(-1).reference, west.reference)
   assert.ok(legacyFollowUp.turns.at(-1).reply.includes(west.openings))
   assert.deepEqual(legacyFollowUp.changes, [])
+  const original = { ...reviewHome(), info: model.info }
+  const applied = propose(original, undefined, { kind: 'glass', target: 1, other: 2, position: 500 })
+  const revised = applyEdits(original, [applied])
+  const compare = (message: string, point?: ReviewPoint) =>
+    discuss(store, builder.id, plan.id, revised, [], [applied], { message, point }, true)
+  const comparisonAnswer = await compare('What does the drawing say about the opening between Sit Out and Dining, ' +
+    'and how is the revised preview different? Is glass shown in the drawing or only a preview choice?')
+  assert.equal(comparisonAnswer.turn.reference, west.reference)
+  assert.ok(comparisonAnswer.turn.reply.includes(west.openings))
+  assert.ok(comparisonAnswer.turn.reply.includes(applied.label), comparisonAnswer.turn.reply)
+  assert.match(comparisonAnswer.turn.reply, /chose|choice/i)
+  assert.doesNotMatch(comparisonAnswer.turn.reply, /please confirm|both the drawing/i)
+  assert.deepEqual(comparisonAnswer.edits, [applied])
+  const pinnedQuestion = 'Is this glass door in the drawing or the revised preview?'
+  const atDivider = await compare(pinnedQuestion, { level: 0, room: 0, pin: [10, 6] })
+  assert.ok(atDivider.turn.reply.includes(applied.label))
+  const elsewhere = await compare(pinnedQuestion, { level: 0, room: 1, pin: [19.8, 7] })
+  assert.doesNotMatch(elsewhere.turn.reply, /glass|please confirm/i)
   await owner(route + '/review', { decision: 'approved', version: legacyFollowUp.version })
   const approved = await owner(review, {})
   await owner(review, { ...modeled, revision: approved.revision, notes: roomLines(west)[0] }, 409, 'PUT')

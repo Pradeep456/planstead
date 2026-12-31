@@ -3,9 +3,9 @@ import { z } from 'zod'
 import type { Drawing, PlanReading, ReviewPoint, ReviewTurn } from '../shared.ts'
 import type { Attachment, Gemini } from './gemini.ts'
 import { cropDrawing, isolateDrawing, renderSheet } from './model/pdfSheet.ts'
-import { applyEdits, operations, propose, selectedLocation, type Edit, type Suggestion } from './model/revise.ts'
+import { applyEdits, dividerKey, operations, propose, selectedLocation, type Edit, type Suggestion } from './model/revise.ts'
 import type { Floor, Home } from './model/types.ts'
-import { bounds } from './model/walk.ts'
+import { bounds, contains } from './model/walk.ts'
 import { digest, Problem, type Store } from './store.ts'
 import type { StoredFile } from './storage.ts'
 
@@ -114,9 +114,15 @@ function continuesClaim(clause: string) {
   return !drawingReference.test(subject) && !previewReference.test(subject)
 }
 
+function openingEvidence(notes?: string) {
+  return notes
+    ? 'The saved opening notes say “' + notes + '”' + (/[.!?]$/.test(notes) ? '' : '.')
+    : 'I can’t verify the opening material from this drawing.'
+}
+
 // A pronoun can continue the previous claim ("It is glass"). A new subject
 // uses the question's context: "the original" can mean a PDF or an earlier tour.
-export function drawingReply(message: string, reply: string, openingNotes?: string) {
+export function drawingReply(message: string, reply: string, openingNotes?: string, followUp = false) {
   const drawingQuestion = drawingReference.test(message) || (!!openingNotes && !previewReference.test(message))
   let aboutDrawing = drawingQuestion
   let aboutOpening = false
@@ -136,11 +142,8 @@ export function drawingReply(message: string, reply: string, openingNotes?: stri
     return !omittedSubject
   })
   if (supported.length === claims.length) return reply
-  const evidence = openingNotes
-    ? 'The saved opening notes say “' + openingNotes + '”' + (/[.!?]$/.test(openingNotes) ? '' : '.')
-    : 'I can’t verify the opening material from this drawing.'
-  const corrected = [...supported.map(standaloneClaim), evidence]
-  if (openingNotes) corrected.push('Please confirm the material you want in the preview.')
+  const corrected = [...supported.map(standaloneClaim), openingEvidence(openingNotes)]
+  if (openingNotes && !followUp) corrected.push('Please confirm the material you want in the preview.')
   return corrected.join(' ')
 }
 
@@ -155,7 +158,7 @@ function directRequest(message: string): Suggestion | undefined {
   if (Object.hasOwn(choices, key)) return { kind: choices[key], target: 0, other: 0, position: 0 }
 }
 
-function isDivider({ kind }: Suggestion) {
+function isDivider({ kind }: Suggestion | Edit) {
   return kind === 'glass' || kind === 'partition'
 }
 
@@ -196,6 +199,20 @@ function namedDividerRooms(floor: Floor, message: string) {
     if (!separate) return
   }
   return { target, other }
+}
+
+function appliedOpening(edits: Edit[], floor: Floor, message: string, point?: ReviewPoint) {
+  const level = point?.level ?? 0
+  if (/\bbetween\b/i.test(message)) {
+    const rooms = namedDividerRooms(floor, message)
+    if (!rooms) return
+    const key = dividerKey(level, rooms.target, rooms.other)
+    return edits.find(edit => edit.key === key)
+  }
+  const pin = point?.pin
+  if (!pin) return
+  return edits.find(edit => edit.level === level && edit.region && contains(edit.region, ...pin) &&
+    (isDivider(edit) || edit.kind === 'slider' || edit.kind === 'window'))
 }
 
 // The model may infer a material from a line on the sheet. Require the
@@ -242,6 +259,16 @@ export async function discuss(store: Store, owner: string, plan: string, home: H
         // If the source is unavailable, use only the selected model.
       }
     }
+    // A generated revision already records the builder's choices. Compare
+    // those directly with the selected reading instead of guessing from pixels.
+    if (followUp && drawingReference.test(message) && previewReference.test(message) && openingReference.test(message) &&
+        (material.test(message) || /\bmaterial\b/i.test(message))) {
+      const change = appliedOpening(edits, floor, message, point)
+      if (change) {
+        turn.reply = openingEvidence(openingNotes) + ' You chose “' + change.label + '” for the revised preview.'
+        return { turn, edits }
+      }
+    }
     const text = JSON.stringify({
       model: home.info, level: floor.label, sizeFeet: bounds(floor).slice(2), openingNotes,
       rooms: floor.rooms.map(([name, x, z], i) => ({ number: i + 1, name, x, z })),
@@ -253,12 +280,14 @@ export async function discuss(store: Store, owner: string, plan: string, home: H
     })
     const prompt = followUp ? instruction + `
 The included revision has already been generated. The current model includes all applied changes.
+Describe the relevant applied choices when comparing the revised preview with the drawing.
+Do not ask the builder to confirm an existing choice again.
 Answer questions, ask for clarification, or help the builder describe further corrections for the studio.
 Never offer another automatic revision or add to a draft. Return an empty suggestions array.` : instruction
     const result = answer.safeParse(await store.gemini.generate({ instruction: prompt, text, files, schema: answer, maxTokens: 2048 }))
     if (!result.success) throw new Problem(502, 'I couldn’t read this suggestion. Please rephrase your request.')
     const topic = continuation ? previous.message + ' ' + previous.reply + ' ' + message : message
-    turn.reply = drawingReply(topic, result.data.reply, openingNotes)
+    turn.reply = drawingReply(topic, result.data.reply, openingNotes, followUp)
     if (!followUp) suggestions.push(...result.data.suggestions)
   } else if (followUp) {
     turn.reply = 'Use Request changes from the studio to send these notes for a further correction.'
