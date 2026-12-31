@@ -1,14 +1,16 @@
 const feetPerUnit = { ft: 1, in: 1 / 12, mm: 1 / 304.8, cm: 1 / 30.48, m: 1 / .3048 }
 type Unit = keyof typeof feetPerUnit
 
-// Inches after a foot mark can omit their own mark at the end of an axis.
-// Keep slashes between complete spans, e.g. 6'6"/4'3", as separators.
+// Inch fractions have an inch mark, a mixed number after feet, or a
+// compact proper fraction after feet. A spaced slash in 6′6 / 4 separates
+// two widths sharing the foot unit, even when the first omits its inch mark.
 function spans(axis: string) {
-  const mixed = /(ft\s*-?\s*)?(?:(\d+)[\s-]+)?(\d+)\s*[/⁄]\s*(\d+)(?:\s*(in)\b\.?|(?=\s*$))/g
+  const mixed = /(ft\s*-?\s*)?(?:(\d+)[\s-]+)?(\d+)(\s*[/⁄]\s*)(\d+)(?:\s*(in)\b\.?|(?=\s*$))/g
   return axis.replace(/[¼½¾⅛⅜⅝⅞]/g, fraction => ' ' + fraction.normalize('NFKC'))
-    .replace(mixed, (text, feet, whole, numerator, denominator, inches) => {
-      if (!feet && !inches) return text
+    .replace(mixed, (text, feet, whole, numerator, slash, denominator, inches) => {
       const fraction = Number(numerator) / Number(denominator)
+      const compact = slash.length === 1 && fraction < 1
+      if (!inches && !(feet && (whole || compact))) return text
       if (!(fraction > 0 && fraction < 1)) return 'invalid'
       return (feet || '') + (Number(whole || 0) + fraction) + ' in'
     }).split('/')

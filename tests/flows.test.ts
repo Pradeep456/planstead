@@ -590,6 +590,9 @@ test('PDF measurements share explicit units across axes and retain alternate wid
     assert.deepEqual(dimensionsInFeet(size), [[10], [12]])
   }
   assert.deepEqual(dimensionsInFeet('6′6″/4′3″ × 21′5″'), [[6.5, 4.25], [21 + 5 / 12]])
+  assert.deepEqual(dimensionsInFeet('6′6 / 4 × 21′5″'), [[6.5, 4], [21 + 5 / 12]])
+  assert.deepEqual(dimensionsInFeet('6′3 / 4 × 21′5″'), [[6.25, 4], [21 + 5 / 12]])
+  assert.ok(distinguishesVariant('6′6 / 4 × 21′5″', '6.5/4 by 21 ft 5 in', '6.5/4 by 18 ft 5 in'))
   for (const size of ['3500 x 4200 mm', '3.5 m × 4.2 m']) {
     const [width, depth] = dimensionsInFeet(size)!
     assert.ok(Math.abs(width[0] - 3.5 / .3048) < .0001)
