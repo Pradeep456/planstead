@@ -50,7 +50,8 @@ async function start() {
 
   function notify(type: string, pin?: [number, number]) {
     if (review && parent !== window) {
-      parent.postMessage({ type, mode, point: { level, room: pin ? closest(...pin) : room, pin } }, new URL(location.href).origin)
+      const point = { level, room: pin ? closest(...pin) : room, pin }
+      parent.postMessage({ type, mode, point, atDoor: atDoor && mode === 'walk' }, new URL(location.href).origin)
     }
   }
 

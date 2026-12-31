@@ -24,11 +24,24 @@ function Walkthrough({ base, review, focus, point, select }: {
   const [pinning, setPinning] = useState(false)
   const [side, setSide] = useState<'original' | 'current' | 'both'>('both')
   const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1161px)').matches)
-  const [ready, setReady] = useState(false)
+  const [viewer, setViewer] = useState<{ hasEntrance: boolean }>()
+  const [atEntrance, setAtEntrance] = useState(false)
   const interactive = review.floors.length > 0
   const canPin = interactive && (review.state === 'draft' || review.state === 'ready')
   const compare = Boolean(review.original)
   const displayed = !compare || (!wide && side === 'both') ? 'current' : side
+  const selection = point ? point.level + '-' + point.room : atEntrance ? 'entrance' : ''
+
+  function showEntrance(sender?: MessageEventSource) {
+    setPinning(false)
+    setAtEntrance(true)
+    select(undefined, true)
+    for (const frame of [current.current, original.current]) {
+      if (frame?.contentWindow && frame.contentWindow !== sender) {
+        frame.contentWindow.postMessage({ type: 'review:entrance' }, '*')
+      }
+    }
+  }
 
   useEffect(() => {
     const media = window.matchMedia('(min-width: 1161px)')
@@ -46,18 +59,18 @@ function Walkthrough({ base, review, focus, point, select }: {
       if (sender !== current.current?.contentWindow && sender !== original.current?.contentWindow) return
       const data = event.data
       if (data?.type === 'review:ready') {
-        if (sender === current.current?.contentWindow) setReady(true)
+        if (sender === current.current?.contentWindow) {
+          setViewer({ hasEntrance: data.atDoor === true })
+          setAtEntrance(data.atDoor === true)
+        }
         if (focus || point) sender.postMessage({ type: 'review:focus', ...(focus || { point }) }, '*')
         return
       }
+      if (data?.type === 'review:entrance') return showEntrance(sender)
       const other = sender === current.current?.contentWindow ? original : current
-      if (data?.type === 'review:entrance') {
-        select(undefined, true)
-        other.current?.contentWindow?.postMessage({ type: 'review:entrance' }, '*')
-        return
-      }
       // Changing cameras keeps the selected pin or highlighted edit in place.
       if (data?.type === 'review:mode') {
+        setAtEntrance(data.atDoor === true)
         other.current?.contentWindow?.postMessage({ type: 'review:mode', mode: data.mode }, '*')
         return
       }
@@ -100,17 +113,20 @@ function Walkthrough({ base, review, focus, point, select }: {
   }
   return <section className="review-view" aria-label="Walkthrough">
     <div className="review-tools">
-      {interactive && <select aria-label="Review room" value={point ? point.level + '-' + point.room : ''}
+      {interactive && <select aria-label="Review room" value={selection}
         onChange={e => {
+          if (e.target.value === 'entrance') return showEntrance()
+          setAtEntrance(false)
           const [level, room] = e.target.value.split('-').map(Number)
           select(e.target.value ? { level, room } : undefined)
         }}>
         <option value="">Whole plan</option>
+        {viewer?.hasEntrance && <option value="entrance">Main entrance</option>}
         {review.floors.map((floor, level) => <optgroup key={level} label={floor.label}>
           {floor.rooms.map((name, room) => <option key={room} value={level + '-' + room}>{name}</option>)}
         </optgroup>)}
       </select>}
-      {canPin && displayed !== 'original' && <button className="link-btn" disabled={!ready} aria-pressed={pinning}
+      {canPin && displayed !== 'original' && <button className="link-btn" disabled={!viewer} aria-pressed={pinning}
         onClick={() => setPinning(!pinning)}><MapPin/>{pinning ? (displayed === 'both' ? 'Tap revised tour' : 'Tap a spot') : 'Add pin'}</button>}
       {compare && <div className="review-tabs versions" role="group" aria-label="Compare versions">
         <button aria-pressed={displayed === 'original'} onClick={() => setSide('original')}>Original</button>
