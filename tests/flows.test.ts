@@ -772,14 +772,16 @@ test('a selected PDF layout creates one private preview and requires separate to
   const image = await renderSheet(layoutPdf(), west.reference)
   const crop = await cropDrawing(image, [150, 25, 850, 395])
   const expected = await sharp(crop).resize({ width: 1100, withoutEnlargement: true }).jpeg().toBuffer()
+  const comparison = 'The drawing notes a central doorway. The preview shows a sliding glass door.'
   store.gemini = {
     model: 'review-test',
     async generate({ text, files }) {
       assert.equal(files.length, 1)
       assert.ok(expected.equals(files[0].bytes))
       assert.doesNotMatch(text, /East/)
-      const { openingNotes } = JSON.parse(text)
+      const { openingNotes, message } = JSON.parse(text)
       assert.equal(openingNotes, west.openings)
+      if (message.startsWith('Compare')) return { reply: comparison, suggestions: [] }
       return { reply: 'The drawing shows sliding glass doors at this opening.', suggestions: [] }
     }
   }
@@ -789,7 +791,11 @@ test('a selected PDF layout creates one private preview and requires separate to
   assert.doesNotMatch(chat.turns[0].reply, /glass|sliding/i)
   assert.match(chat.turns[0].reply, /material/i)
   assert.deepEqual(chat.changes, [])
-  await owner(route + '/review', { decision: 'approved', version: chat.version })
+  const compared = await owner(route + '/revision/ask', {
+    version: chat.version, message: 'Compare the door in the PDF and the preview.'
+  })
+  assert.equal(compared.turns.at(-1).reply, comparison)
+  await owner(route + '/review', { decision: 'approved', version: compared.version })
   const approved = await owner(review, {})
   await owner(review, { ...modeled, revision: approved.revision, notes: roomLines(west)[0] }, 409, 'PUT')
   assert.equal(await owner(route + '/download'), preview)

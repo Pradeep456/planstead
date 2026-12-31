@@ -20,6 +20,7 @@ Use only the selected model, its dimensions, the supplied cropped drawing and op
 For questions about doors or dividers in the source, quote the relevant sentence in openingNotes.
 These are observations from the selected drawing. The 3D openings, requested edits and prior replies are
 not evidence of the actual material. Sliding doors describe movement only. Never infer what they are made of.
+For comparisons, write a separate sentence for each source, naming the drawing and the preview explicitly.
 Respond to the latest builder message in one or two short sentences. Resolve follow-ups using prior turns.
 Answer questions without proposing changes unless asked. Ask a focused question if the target, finish,
 or request is unclear. If rooms appear connected, ask whether to add a sliding glass or solid divider.
@@ -72,18 +73,22 @@ async function referenceImage(store: Store, owner: string, plan: string, home: H
 }
 
 const drawingReference = /\b(?:drawings?|brochure|plans?|pdf|page|sheet|blueprint)\b/i
+const previewReference = /\b(?:revision|revised|draft|preview|model|walkthrough|tour|3d)\b/i
 const openingReference = /\b(?:doors?|doorways?|windows?|dividers?|partitions?|openings?|sliders?|sliding|panels?|glazing)\b/i
+const material = /\b(?:glass|glazed|glazing|solid|opaque|drywall|wood|wooden|timber|metal|aluminium|aluminum)\b/i
 
-// For material claims about the drawing, quote the saved reading verbatim.
-// A suggestion such as “Would you like a glass divider?” is still a choice.
+// Check each claim independently. A comparison can mention a material in the
+// preview even when the drawing says nothing about it.
 function drawingReply(message: string, reply: string, openingNotes?: string) {
-  const statements = reply.split(/(?<=[.!?])\s+/).filter(sentence => !sentence.endsWith('?')).join(' ')
-  const context = message + ' ' + statements
-  if (!openingReference.test(context)) return reply
-  if (!drawingReference.test(context) && (!openingNotes || /\b(?:revision|revised|draft|preview|model)\b/i.test(context))) return reply
-  if (!/\b(?:glass|glazed|glazing|solid|opaque|drywall|wood|wooden|timber|metal|aluminium|aluminum)\b/i.test(statements)) return reply
-  if (!openingNotes) return 'I can’t verify the opening material from this drawing. What material should the preview use?'
-  return 'The saved opening notes say “' + openingNotes + '” Please confirm the material you want in the preview.'
+  const aboutDrawing = drawingReference.test(message) || (openingNotes && !previewReference.test(message))
+  const boundaries = /(?<=[.!?])\s+|(?<=,)\s+(?=(?:while|whereas|but)\b)/i
+  return reply.split(boundaries).map(sentence => {
+    if (sentence.endsWith('?') || !material.test(sentence)) return sentence
+    if (!openingReference.test(sentence) && !openingReference.test(message)) return sentence
+    if (!drawingReference.test(sentence) && (previewReference.test(sentence) || !aboutDrawing)) return sentence
+    if (!openingNotes) return 'I can’t verify the opening material from this drawing.'
+    return 'The saved opening notes say “' + openingNotes + '” Please confirm the material you want in the preview.'
+  }).join(' ')
 }
 
 function directRequest(message: string): Suggestion | undefined {
