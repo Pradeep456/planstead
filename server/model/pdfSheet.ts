@@ -4,6 +4,7 @@ import { z } from 'zod'
 import type { Drawing } from '../../shared.ts'
 import type { Gemini } from '../gemini.ts'
 import { Problem } from '../store.ts'
+import { distinguishesVariant } from './dimensions.ts'
 
 const coordinate = z.number().min(0).max(1000)
 const box = z.array(coordinate).length(4)
@@ -113,13 +114,10 @@ export async function locateDrawing(gemini: Gemini, image: Buffer, drawing: Draw
     throw new Problem(422, 'The drawing is too small. Upload a PDF of just this layout.')
   }
   if (data.multipleMatches) {
-    const size = (value: string) => value.toLowerCase().replace(/[’′]/g, "'").replace(/[”″]/g, '"')
-      .replace(/×/g, 'x').replace(/\s/g, '')
     const approved = drawing.rooms[data.distinguishingRoom - 1]?.value
     const [y, x, v, u] = data.otherUnit_box_2d
     const separate = v - y >= 80 && u - x >= 80 && (v <= top || y >= bottom || u <= left || x >= right)
-    if (!separate || !approved || size(approved) !== size(data.selectedSize) ||
-      !/\d/.test(data.alternativeSize) || size(approved) === size(data.alternativeSize)) {
+    if (!separate || !approved || !distinguishesVariant(approved, data.selectedSize, data.alternativeSize)) {
       throw new Problem(422, 'Several drawings match this name. Check the distinguishing room size or upload just one layout.')
     }
   }

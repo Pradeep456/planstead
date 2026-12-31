@@ -24,3 +24,13 @@ export function dimensionsInFeet(size: string) {
   const split = axes[0].length
   return [values.slice(0, split), values.slice(split)]
 }
+
+export function distinguishesVariant(approved: string, selected: string, alternative: string) {
+  const expected = dimensionsInFeet(approved)
+  const first = dimensionsInFeet(selected)
+  const second = dimensionsInFeet(alternative)
+  if (!expected || !first || !second) return false
+  const matches = (size: number[][]) => expected.every((axis, i) =>
+    axis.length === size[i].length && axis.every((feet, j) => Math.abs(feet - size[i][j]) < .0001))
+  return matches(first) && !matches(second)
+}

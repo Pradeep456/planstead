@@ -20,7 +20,7 @@ import { getSession } from '../web/chatSession.ts'
 import { layoutKey, roomLines, type PlanReading, type Workspace } from '../shared.ts'
 import { readyLayouts } from '../server/pdfReview.ts'
 import { renderSheet } from '../server/model/pdfSheet.ts'
-import { dimensionsInFeet } from '../server/model/dimensions.ts'
+import { dimensionsInFeet, distinguishesVariant } from '../server/model/dimensions.ts'
 
 const supabase = process.env.PLANSTEAD_SUPABASE_TESTS === '1'
 
@@ -599,6 +599,15 @@ test('PDF measurements share explicit units across axes and retain alternate wid
   assert.equal(dimensionsInFeet('3 x 4 m approx'), undefined)
 })
 
+test('same-title variants require a distinct measurement after normalizing units', () => {
+  const size = '10 ft × 12 ft'
+  assert.ok(distinguishesVariant(size, '10′ × 12′', '10 by 14 ft'))
+  assert.ok(!distinguishesVariant(size, size, '10′ × 12′'))
+  assert.ok(!distinguishesVariant(size, size, 'unknown 10'))
+  assert.ok(!distinguishesVariant(size, '10 by 14 ft', size))
+  assert.ok(distinguishesVariant('6′6″/4′3″ × 21′5″', '6.5/4.25 by 21 ft 5 in', '6.5/4.25 by 18 ft 5 in'))
+})
+
 test('only unique, unmodified room selections recover an earlier PDF approval', async () => {
   const [west, east] = layouts.levels
   const saved = roomLines(east).join('\n')
@@ -660,7 +669,7 @@ test('a selected PDF layout creates one private preview and requires separate to
   assert.equal(before.plans.length, 0)
   assert.deepEqual(before.reviews[0].ready, [{ ...job, name: west.name, reference: west.reference }])
 
-  selectedSize = west.rooms[0].value
+  selectedSize = '10 by 19.5 ft'
   const [first, second] = await Promise.all([owner(convert, job), owner(convert, job)])
   assert.equal(first.id, second.id)
   assert.equal((await owner(convert, job)).id, first.id)
