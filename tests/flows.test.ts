@@ -5,19 +5,31 @@ import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { gunzipSync } from 'node:zlib'
 import type { AddressInfo } from 'node:net'
 import { parse } from 'parse5'
+import { Box3, Vector3 } from 'three'
 import { createApp } from '../server/app.ts'
 import { saveSource } from '../server/builder.ts'
 import { drawingUrls, listings } from '../server/catalog.ts'
-import { walkTest } from '../server/model/walk.ts'
+import { canPin, walkTest } from '../server/model/walk.ts'
+import { withRoutes } from '../server/model/guide.ts'
+import { offlineTour } from '../server/model/archive.ts'
+import { entranceView } from '../server/model/viewer/camera.ts'
+import { applyEdits, propose, rebuild } from '../server/model/revise.ts'
+import { furnish } from '../server/model/viewer/furniture.ts'
+import { Shapes } from '../server/model/viewer/materials.ts'
 import type { Home } from '../server/model/types.ts'
-import { Store, root, token } from '../server/store.ts'
+import { generationTimeout, Problem, Store, root, token } from '../server/store.ts'
 import { SupabaseFiles } from '../server/storage.ts'
-import { stage } from '../server/files.ts'
+import { savePreview, stage } from '../server/files.ts'
 import { discoverLinks, projectUrl, publicAddress } from '../server/intake.ts'
 import { getSession } from '../web/chatSession.ts'
-import type { PlanReading, Workspace } from '../shared.ts'
+import { layoutKey, roomLines, withoutSupersededDrafts, type PlanReading, type ReviewPoint, type Workspace } from '../shared.ts'
+import { distinctRooms, readyLayouts, verifiedDrawing } from '../server/pdfReview.ts'
+import { discuss, drawingReply } from '../server/reviewChat.ts'
+import { cropDrawing, renderSheet } from '../server/model/pdfSheet.ts'
+import { dimensionsInFeet, distinguishesVariant } from '../server/model/dimensions.ts'
 
 const supabase = process.env.PLANSTEAD_SUPABASE_TESTS === '1'
 
@@ -52,7 +64,7 @@ async function fixture(t: TestContext, remote = supabase) {
   })
   function browser(prefix = '/api') {
     let cookie = ''
-    return async (path: string, body?: unknown, status = 200, method = body ? 'POST' : 'GET') => {
+    return async (path: string, body?: unknown, status: number | number[] = 200, method = body ? 'POST' : 'GET') => {
       const pdf = Buffer.isBuffer(body)
       const result = await fetch(origin + prefix + path, {
         headers: { cookie, 'X-Planstead': '1', 'Content-Type': pdf ? 'application/pdf' : 'application/json' },
@@ -65,7 +77,8 @@ async function fixture(t: TestContext, remote = supabase) {
         return Buffer.from(await result.arrayBuffer())
       }
       const text = await result.text()
-      assert.equal(result.status, status, path + ' ' + text.slice(0, 120))
+      if (Array.isArray(status)) assert.ok(status.includes(result.status), path + ' ' + result.status)
+      else assert.equal(result.status, status, path + ' ' + text.slice(0, 120))
       if (!result.headers.get('content-type')?.includes('application/json')) return text
       const data = JSON.parse(text)
       if (status === 201 && path === '/signup') accounts.add(data.id)
@@ -165,9 +178,17 @@ test('builder sign-in, private intake, revision round, reuse and revocable shari
   await owner(route + '/download', undefined, 403)
   await owner(share, { ids: [plan] }, 404)
   await owner(route + '/review', { decision: 'changes', feedback: 'Update the porch.' })
+  const submitted = await owner(route + '/revision')
+  assert.equal(submitted.state, 'submitted')
+  assert.equal(submitted.feedback, 'Update the porch.')
+  assert.deepEqual(submitted.floors, [])
   writeFileSync(join(dir, 'plan.json'), JSON.stringify({ ...details, replace: plan }))
   writeFileSync(join(dir, 'tour.html'), '<html>Updated</html>')
   assert.equal(await stage(store, source.id, dir), plan)
+  const replacement = await owner(route + '/revision')
+  assert.equal(replacement.original, submitted.current)
+  assert.equal(replacement.state, 'ready')
+  assert.equal(await owner(route + '/revision/assets/' + replacement.original + '/tour'), '<html><body>Initial</body></html>')
   await other(route + '/review', { decision: 'approved' }, 404)
   await owner(route + '/review', { decision: 'approved' })
   assert.equal(await owner(route + '/download'), '<html>Updated</html>')
@@ -216,6 +237,9 @@ test('sample sessions can browse tours but cannot manage communities, plans, dow
   const plan = '/demo/plans/' + ids[0]
   await visitor(plan + '/download', undefined, 403)
   await visitor(plan + '/review', { decision: 'approved' }, 403)
+  await visitor(plan + '/revision', undefined, 403)
+  await visitor(plan + '/revision/assets/any/tour', undefined, 403)
+  for (const action of ['ask', 'remove', 'generate']) await visitor(plan + '/revision/' + action, {}, 403)
   assert.match(await visitor(plan + '/tour'), /Planstead Heights/)
   assert.deepEqual(await visitor('/demo/start', {}), sample)
 
@@ -223,6 +247,7 @@ test('sample sessions can browse tours but cannot manage communities, plans, dow
   const source = await saveSource(store, sample.account.id, current.id, { file: pdf, title: 'Earlier plan', links: [] })
   await visitor('/demo/sources/' + source.id, undefined, 403)
   await visitor('/demo/vision/' + source.id, {}, 403)
+  await visitor('/demo/vision/' + source.id + '/convert', { index: 0, revision: 1 }, 403)
   await visitor('/demo/vision/' + source.id, { scope: 'submission', revision: 1, notes: 'Test' }, 403, 'PUT')
   await visitor('/demo/designs/' + randomUUID() + '/convert', {}, 403)
   await visitor('/demo/designs/' + randomUUID() + '/floors/1', undefined, 403)
@@ -552,6 +577,736 @@ test('PDF drafts require review, exact plan assignment, approval and the source 
   assert.ok(prompts.every(text => !/Private raw|uncertainty/.test(text)))
 })
 
+// Two adjacent drawings, each with a heavy exterior, a partition and a
+// walkable opening. Render real PDF bytes through the production WASM path.
+function layoutPdf() {
+  // The right wall changes width halfway across the left wall's doorway.
+  const content = [20, 340].map(left =>
+    `5 w ${left} 130 m ${left} 50 l ${left + 185} 50 l ${left + 185} 150 l ` +
+    `${left + 210} 150 l ${left + 210} 250 l ${left} 250 l ${left} 170 l S ` +
+    `${left + 105} 50 m ${left + 105} 130 l S ` +
+    `${left + 105} 170 m ${left + 105} 250 l S\n`).join('')
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 300] /Resources << >> /Contents 4 0 R >>',
+    `<< /Length ${content.length} >>\nstream\n${content}endstream`
+  ]
+  let pdf = '%PDF-1.4\n'
+  let table = 'xref\n0 5\n0000000000 65535 f \n'
+  objects.forEach((object, i) => {
+    table += String(pdf.length).padStart(10, '0') + ' 00000 n \n'
+    pdf += `${i + 1} 0 obj\n${object}\nendobj\n`
+  })
+  return Buffer.from(pdf + table + 'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n' + pdf.length + '\n%%EOF')
+}
+
+const layouts: PlanReading = {
+  summary: 'Two variations', checks: [],
+  levels: ['West', 'East'].map(name => ({
+    name, reference: 'Page 1', layout: 'Two connected rooms.', openings: 'Central doorway',
+    rooms: [{ label: 'Living room', value: "10' x 19'6\"" }, { label: 'Bedroom', value: "10' x 19'6\"" }]
+  }))
+}
+
+test('PDF measurements share explicit units across axes and retain alternate widths', () => {
+  for (const size of ['10 by 12 ft', '10 ft × 12 ft', '10′ × 12′', '10\'-0" x 12\'0"']) {
+    assert.deepEqual(dimensionsInFeet(size), [[10], [12]])
+  }
+  assert.deepEqual(dimensionsInFeet('6′6″/4′3″ × 21′5″'), [[6.5, 4.25], [21 + 5 / 12]])
+  assert.deepEqual(dimensionsInFeet('6′6 / 4 × 21′5″'), [[6.5, 4], [21 + 5 / 12]])
+  assert.deepEqual(dimensionsInFeet('6′3 / 4 × 21′5″'), [[6.25, 4], [21 + 5 / 12]])
+  assert.ok(distinguishesVariant('6′6 / 4 × 21′5″', '6.5/4 by 21 ft 5 in', '6.5/4 by 18 ft 5 in'))
+  for (const size of ['3500 x 4200 mm', '3.5 m × 4.2 m']) {
+    const [width, depth] = dimensionsInFeet(size)!
+    assert.ok(Math.abs(width[0] - 3.5 / .3048) < .0001)
+    assert.ok(Math.abs(depth[0] - 4.2 / .3048) < .0001)
+  }
+  assert.equal(dimensionsInFeet('10 x 12'), undefined)
+  assert.equal(dimensionsInFeet('3 x 4 m approx'), undefined)
+})
+
+test('fractional inches disambiguate variants without splitting an axis', () => {
+  for (const size of [
+    '10′ 5 1/2″ × 12′', '10′-5-1/2″ × 12′', '10′5½″ × 12′', '10 ft 5 1/2 inches by 12 ft',
+    '10′ 5 1/2 × 12′', '10′5½ x 12′', '10 ft 5 1/2 in. x 12 ft'
+  ]) {
+    assert.ok(distinguishesVariant(size, '10′5.5″ × 12′', '10′5¼″ × 12′'))
+    assert.ok(!distinguishesVariant(size, size, '10′5.5″ × 12′'))
+  }
+  assert.deepEqual(dimensionsInFeet('6′ 1/2″/4′3″ × 21′5″'), [[6 + .5 / 12, 4.25], [21 + 5 / 12]])
+  assert.ok(distinguishesVariant('6′ 1 ⁄ 2 × 12′', '6′ 1/2″ × 12′', '6′ 3 ⁄ 4 × 12′'))
+  assert.equal(dimensionsInFeet('10′ 5 1/0″ × 12′'), undefined)
+})
+
+test('same-title variants require a distinct measurement after normalizing units', () => {
+  const size = '10 ft × 12 ft'
+  assert.ok(distinguishesVariant(size, '10′ × 12′', '10 by 14 ft'))
+  assert.ok(!distinguishesVariant(size, size, '10′ × 12′'))
+  assert.ok(!distinguishesVariant(size, size, 'unknown 10'))
+  assert.ok(!distinguishesVariant(size, '10 by 14 ft', size))
+  assert.ok(distinguishesVariant('6′6″/4′3″ × 21′5″', '6.5/4.25 by 21 ft 5 in', '6.5/4.25 by 18 ft 5 in'))
+})
+
+test('restoring rooms keeps the corrected size in both the model and buyer notes', () => {
+  const drawing = layouts.levels[0]
+  const [living, bedroom] = roomLines(drawing)
+  const correction = living.replace("10'", "12'")
+  const combined = [correction, 'Entry faces west.', living, bedroom].join('\n')
+  assert.equal(withoutSupersededDrafts(drawing, combined), [correction, 'Entry faces west.', bedroom].join('\n'))
+  assert.deepEqual(verifiedDrawing(drawing, combined).rooms.map(r => r.value), ["12' x 19'6\"", "10' x 19'6\""])
+})
+
+test('repeated room names keep their own measurements, even if one row was removed', () => {
+  const drawing = { ...layouts.levels[0], rooms: [
+    { label: 'Bedroom', value: '10 by 12 ft' }, { label: 'Bedroom', value: '11 by 14 ft' }
+  ] }
+  const [one, two] = roomLines(drawing)
+  const rooms = distinctRooms(drawing.rooms)
+  assert.deepEqual(rooms.map(r => r.label), ['Bedroom (1)', 'Bedroom (2)'])
+  assert.deepEqual(verifiedDrawing(drawing, [one, two].join('\n')).rooms, rooms)
+  assert.deepEqual(verifiedDrawing(drawing, two).rooms.map(r => r.value), ['', '11 by 14 ft'])
+  const numbered = { ...drawing, rooms }
+  const corrected = roomLines(numbered)[1].replace('14 ft', '15 ft')
+  assert.deepEqual(verifiedDrawing(numbered, corrected).rooms.map(r => r.value), ['', '11 by 15 ft'])
+})
+
+test('only unique, unmodified room selections recover an earlier PDF approval', async () => {
+  const [west, east] = layouts.levels
+  const saved = roomLines(east).join('\n')
+  const ready = (submission: string) => readyLayouts(layouts, { submission }, 17)
+  assert.deepEqual(ready(saved), [{ index: 1, revision: 17, name: east.name, reference: east.reference }])
+  assert.deepEqual(ready(saved + '\n' + roomLines(west)[0]), [])
+  assert.deepEqual(ready(saved + ' internal comment'), [])
+  assert.deepEqual(readyLayouts({ ...layouts, levels: [east, east] }, { submission: saved }, 17), [])
+  await assert.rejects(renderSheet(layoutPdf(), 'Page 2'), /page reference/)
+  await assert.rejects(renderSheet(Buffer.from('%PDF-1.3\n%%EOF'), 'Page 1'), /unlocked PDF/)
+})
+
+test('a selected PDF layout creates one private preview and requires separate tour approval', async t => {
+  const { store, browser } = await fixture(t)
+  const owner = browser(), other = browser(), buyer = browser()
+  const builder = await owner('/signup', account(), 201)
+  await other('/signup', account(), 201)
+  const { id } = await owner('/communities', community, 201)
+  const path = '/communities/' + id
+  const source = await owner(path + '/sources', layoutPdf(), 201)
+  const review = '/vision/' + source.id
+  const convert = review + '/convert'
+  const [west, east] = layouts.levels
+  let selectedSize = "9' x 19'6\""
+  let courtyard = true
+  let traced = 0
+  store.gemini = {
+    model: 'test-reader',
+    async generate({ files, text, maxTokens }) {
+      if (files[0]?.mimeType === 'application/pdf') return layouts
+      assert.equal(files[0].mimeType, 'image/jpeg')
+      assert.equal(JSON.parse(text).name, west.name)
+      assert.doesNotMatch(text, /East/)
+      if (maxTokens === 2048) return {
+        match: true, multipleMatches: true, distinguishingRoom: 1, selectedSize,
+        alternativeSize: "8' x 19'6\"", variant: 'Type A',
+        box_2d: [150, 25, 850, 395], otherUnit_box_2d: [150, 555, 850, 930],
+        sqft: 420, schedule: { carpet: 390, external: 20, balcony: 0, common: 10 }
+      }
+      traced++
+      return {
+        widthFeet: 21, courtyard, entry: [500, 23], furniture: [],
+        points: [{ room: 1, point: [250, 250] }, { room: 2, point: [250, 750] }]
+      }
+    }
+  }
+  const draft = await owner(review, {})
+  const edit = { scope: layoutKey(0), revision: draft.revision, notes: roomLines(west).join('\n') }
+  await owner(convert, { index: 0, revision: draft.revision }, 409)
+  await owner(review, { ...edit, notes: roomLines(east)[0] }, 400, 'PUT')
+  const { revision } = await owner(review, edit, 200, 'PUT')
+  const job = { index: 0, revision }
+  await buyer(convert, job, 401)
+  await other(convert, job, 404)
+  await owner(convert, { index: 1, revision }, 409)
+  await owner(convert, { ...job, revision: draft.revision }, 409)
+  await owner(convert, job, 422)
+  assert.equal(traced, 0)
+  const before: Workspace = await owner('/workspace')
+  assert.equal(before.plans.length, 0)
+  assert.deepEqual(before.reviews[0].ready, [{ ...job, name: west.name, reference: west.reference }])
+
+  selectedSize = '10 by 19.5 ft'
+  assert.match((await owner(convert, job, 422)).error, /courtyard/)
+  assert.equal((await owner('/workspace')).plans.length, 0)
+  courtyard = false
+  const [first, second] = await Promise.all([owner(convert, job), owner(convert, job)])
+  assert.equal(first.id, second.id)
+  assert.equal((await owner(convert, job)).id, first.id)
+  assert.equal(traced, 2)
+  const after: Workspace = await owner('/workspace')
+  assert.deepEqual(after.reviews[0].ready, [])
+  assert.equal(after.plans.length, 1)
+  const [plan] = after.plans
+  assert.equal(plan.status, 'preview')
+  assert.equal(plan.drawingNotes, edit.notes)
+  assert.equal(plan.name, west.name)
+  assert.equal(plan.areas?.carpet, 390)
+  assert.equal(plan.beds, 1)
+  const converted = await owner(review, {})
+  const modeled = { scope: plan.id, revision: converted.revision, notes: edit.notes }
+  await owner(review, { ...modeled, notes: edit.notes.replace('10\'', '13\'') }, 409, 'PUT')
+  await owner(review, { ...modeled, notes: '' }, 409, 'PUT')
+  const extra = await owner(review, { ...modeled, notes: edit.notes + '  \nThe entry faces west.' }, 200, 'PUT')
+  assert.ok(extra.notes[plan.id].endsWith('The entry faces west.'))
+  await owner(review, { ...modeled, revision: extra.revision }, 200, 'PUT')
+  const route = '/plans/' + plan.id
+  await other(route + '/tour', undefined, 404)
+  const preview = await owner(route + '/tour')
+  assert.doesNotMatch(preview, /<script[^>]*\ssrc=|<img[^>]*src="https?:/)
+  const model: Home = JSON.parse(preview.match(/<script id="data" type="application\/json">(.*?)<\/script>/)[1])
+  assert.equal(model.floors.length, 1)
+  const [floor] = model.floors
+  assert.equal(floor.stairs, undefined)
+  assert.deepEqual(floor.entrance?.inward, [1, 0])
+  assert.equal(floor.openings.filter(o => o[0] === 'entry').length, 1)
+  const entry = floor.openings[floor.entrance!.opening]
+  const seam = floor.slabs[0][3]
+  assert.ok(entry[2] < seam && entry[4] > seam)
+  assert.equal(floor.rooms.length, 2)
+  assert.equal(floor.routes.length, 1)
+  assert.ok(floor.routes[0].length > 2)
+  for (const p of floor.routes[0]) assert.ok(walkTest(floor, true)(...p))
+  for (const name of ['plan', 'doll']) assert.equal((await owner(route + '/' + name)).toString('ascii', 8, 12), 'WEBP')
+  const widget = { ids: [plan.id], origin: 'https://example.test' }
+  await owner(route + '/download', undefined, 403)
+  await owner(path + '/share', { ids: widget.ids }, 404)
+  await owner(path + '/widget', widget, 404, 'PUT')
+  const sharp = (await import('sharp')).default
+  const image = await renderSheet(layoutPdf(), west.reference)
+  const crop = await cropDrawing(image, [150, 25, 850, 395])
+  const expected = await sharp(crop).resize({ width: 1100, withoutEnlargement: true }).jpeg().toBuffer()
+  const comparison = 'The drawing notes a central doorway. The preview shows a sliding glass door.'
+  store.gemini = {
+    model: 'review-test',
+    async generate({ text, files }) {
+      assert.equal(files.length, 1)
+      assert.ok(expected.equals(files[0].bytes))
+      assert.doesNotMatch(text, /East/)
+      const { openingNotes, message } = JSON.parse(text)
+      assert.equal(openingNotes, west.openings)
+      if (message.startsWith('Compare')) return { reply: comparison, suggestions: [] }
+      if (message === 'What is it made of?') return { reply: 'It is glass.', suggestions: [] }
+      if (message === 'What is in the center of the drawing?') {
+        return { reply: 'The drawing shows a doorway. It is glass.', suggestions: [] }
+      }
+      return { reply: 'The drawing shows sliding glass doors at this opening.', suggestions: [] }
+    }
+  }
+  const chat = await owner(route + '/revision/ask', { version: 0, message: 'What does the drawing show?' })
+  assert.equal(chat.turns[0].reference, west.reference)
+  assert.ok(chat.turns[0].reply.includes(west.openings))
+  assert.doesNotMatch(chat.turns[0].reply, /glass|sliding/i)
+  assert.match(chat.turns[0].reply, /material/i)
+  assert.deepEqual(chat.changes, [])
+  const followUp = await owner(route + '/revision/ask', {
+    version: chat.version, message: 'What is it made of?'
+  })
+  assert.equal(followUp.turns.at(-1).reference, west.reference)
+  assert.ok(followUp.turns.at(-1).reply.includes(west.openings))
+  assert.doesNotMatch(followUp.turns.at(-1).reply, /glass/i)
+  const center = await owner(route + '/revision/ask', {
+    version: followUp.version, message: 'What is in the center of the drawing?'
+  })
+  assert.match(center.turns.at(-1).reply, /The drawing shows a doorway\./)
+  assert.doesNotMatch(center.turns.at(-1).reply, /glass/i)
+  assert.ok(center.turns.at(-1).reply.includes(west.openings))
+  const compared = await owner(route + '/revision/ask', {
+    version: center.version, message: 'Compare the door in the PDF and the preview.'
+  })
+  assert.equal(compared.turns.at(-1).reply, comparison)
+
+  // Older plans link the approved reading to the tour but have no saved crop.
+  // If a fresh isolation fails, never attach an uncertain image to the reply.
+  const legacy: PlanReading = converted.analysis
+  assert.equal(legacy.levels[0].planId, plan.id)
+  delete legacy.levels[0].crop
+  legacy.levels[1].openings = 'An unrelated window'
+  await store.run('UPDATE planstead.plan_reviews SET analysis=? WHERE target=?', JSON.stringify(legacy), source.id)
+  store.gemini = {
+    model: 'review-test',
+    async generate({ text, files }) {
+      const context = JSON.parse(text)
+      if (context.name) return { match: false }
+      assert.equal(files.length, 0)
+      assert.doesNotMatch(text, /An unrelated window/)
+      if (context.message.includes('window')) return { reply: 'The preview has a Sit Out window.', suggestions: [] }
+      if (context.applied) return { reply: 'Both the drawing and the revised preview show a glass door.', suggestions: [] }
+      return { reply: 'The saved notes say ' + context.openingNotes + '.', suggestions: [] }
+    }
+  }
+  const legacyFollowUp = await owner(route + '/revision/ask', {
+    version: compared.version, message: 'What is it made of?'
+  })
+  assert.equal(legacyFollowUp.turns.at(-1).reference, west.reference)
+  assert.ok(legacyFollowUp.turns.at(-1).reply.includes(west.openings))
+  assert.deepEqual(legacyFollowUp.changes, [])
+  const original = { ...reviewHome(), info: model.info }
+  const applied = propose(original, undefined, { kind: 'glass', target: 1, other: 2, position: 500 })
+  const revised = applyEdits(original, [applied])
+  const compare = (message: string, point?: ReviewPoint) =>
+    discuss(store, builder.id, plan.id, revised, [], [applied], { message, point }, true)
+  const comparisonAnswer = await compare('What does the drawing say about the opening between Sit Out and Dining, ' +
+    'and how is the revised preview different? Is glass shown in the drawing or only a preview choice?')
+  assert.equal(comparisonAnswer.turn.reference, west.reference)
+  assert.ok(comparisonAnswer.turn.reply.includes(west.openings))
+  assert.ok(comparisonAnswer.turn.reply.includes(applied.label), comparisonAnswer.turn.reply)
+  assert.match(comparisonAnswer.turn.reply, /chose|choice/i)
+  assert.doesNotMatch(comparisonAnswer.turn.reply, /please confirm|both the drawing/i)
+  assert.deepEqual(comparisonAnswer.edits, [applied])
+  const pinnedQuestion = 'Is this glass door in the drawing or the revised preview?'
+  const atDivider = await compare(pinnedQuestion, { level: 0, room: 0, pin: [10, 6] })
+  assert.ok(atDivider.turn.reply.includes(applied.label))
+  for (const opening of ['the Sit Out window in this preview', 'this window in Sit-Out in the preview']) {
+    const windowQuestion = await compare('Does the drawing specify glass for ' + opening + '?',
+      { level: 0, room: 0, pin: [10, 6] })
+    assert.equal(windowQuestion.turn.reply, 'The preview has a Sit Out window.')
+  }
+  const elsewhere = await compare(pinnedQuestion, { level: 0, room: 1, pin: [19.8, 7] })
+  assert.doesNotMatch(elsewhere.turn.reply, /glass|please confirm/i)
+  await owner(route + '/review', { decision: 'approved', version: legacyFollowUp.version })
+  const approved = await owner(review, {})
+  await owner(review, { ...modeled, revision: approved.revision, notes: roomLines(west)[0] }, 409, 'PUT')
+  assert.equal(await owner(route + '/download'), preview)
+  assert.deepEqual((await owner(path + '/widget', widget, 200, 'PUT')).ids, widget.ids)
+})
+
+test('door comparisons keep preview details and check shared material claims against the drawing', () => {
+  const notes = 'Central doorway'
+  const question = 'Compare the door in the PDF and the preview.'
+  for (const reply of [
+    'The PDF notes a central doorway and the preview shows a sliding glass door.',
+    'The preview shows a sliding glass door but the drawing only marks a central doorway.',
+    'The drawing notes a doorway. The preview shows a slider. It is glass.'
+  ]) assert.equal(drawingReply(question, reply, notes), reply)
+  const tours = 'The revised preview has a solid partition. The original has a glass door.'
+  assert.equal(drawingReply('Compare the original and revised doors.', tours, notes), tours)
+
+  for (const reply of [
+    'Both the PDF and the preview show a glass door.',
+    'The PDF and the current preview both show a glass door.',
+    'The preview and the PDF notes both show a glass door.',
+    'The preview has a doorway. The original shows a glass door.'
+  ]) {
+    const grounded = drawingReply(question, reply, notes)
+    assert.ok(grounded.includes(notes), grounded)
+    assert.doesNotMatch(grounded, /glass/i)
+  }
+  const mixed = 'In the drawing, the door is glass, while the preview shows a doorway.'
+  const grounded = drawingReply('What does the preview show at this door?', mixed, notes)
+  assert.ok(grounded.includes(notes))
+  assert.doesNotMatch(grounded, /glass/i)
+  assert.match(grounded, /The preview shows a doorway\./)
+  const entry = 'The main entry opens into the hall.'
+  const sequence = 'The preview has a doorway. The drawing shows a glass door. It opens onto the balcony. ' +
+    'Its frame is wide. The preview also has a window.'
+  const corrected = drawingReply(question, sequence, entry)
+  assert.doesNotMatch(corrected, /glass|balcony|frame/i)
+  assert.ok(corrected.includes(entry))
+  assert.match(corrected, /The preview has a doorway\./)
+  assert.match(corrected, /The preview also has a window\./)
+  const dependent = drawingReply(question,
+    'The preview has an entry. The PDF shows a glass kitchen door. That doorway is wider in the preview.', entry)
+  assert.doesNotMatch(dependent, /glass|wider/i)
+  assert.ok(dependent.includes('The preview has an entry.'))
+  for (const comparison of [
+    'This opening between Dining and Sit Out has the same glass finish in the preview.',
+    'This opening between Dining and Sit Out has a matching material in the preview.',
+    'The preview also uses that wood.',
+    'The preview uses this material.',
+    'The preview has its finish.',
+    'The preview uses the same finish.'
+  ]) {
+    const grounded = drawingReply(question, 'The PDF shows a wooden door. ' + comparison, entry, true)
+    assert.equal(grounded, 'The saved opening notes say “' + entry + '”')
+  }
+  for (const observation of [
+    'The preview also has a glass slider.',
+    'The preview has a glass slider too.',
+    'The preview has a glass slider as well.'
+  ]) {
+    const grounded = drawingReply(question, 'The PDF shows a wooden door. ' + observation, entry, true)
+    assert.equal(grounded, 'The preview has a glass slider. The saved opening notes say “' + entry + '”')
+  }
+  for (const observation of [
+    'This preview shows a solid partition.',
+    'This preview uses wood.',
+    'That revised tour has a glass slider.',
+    'This opening between Dining and Sit Out is a glass slider in the preview.',
+    'That doorway between the kitchen and the hall is wider in the revised tour.'
+  ]) {
+    const comparison = drawingReply(question, 'The drawing shows a wooden door. ' + observation, entry)
+    assert.ok(comparison.includes(observation), comparison)
+    assert.doesNotMatch(comparison, /wooden/i)
+    assert.ok(comparison.includes(entry))
+  }
+})
+
+function reviewHome(): Home {
+  return {
+    info: { name: 'Test home', beds: 1, baths: 1, rooms: [], sqft: 240, modelNote: 'Illustrative layout' },
+    floors: [withRoutes({
+      label: 'Ground floor', height: 9, slabs: [[0, 0, 20, 12]], tile: [], pictures: [],
+      walls: [[0, 0, 20, .4], [0, 11.6, 20, 12], [0, 0, .4, 12]],
+      openings: [['window', 19.6, 1, 20, 10]],
+      rooms: [['Dining', 4, 6, 8, 6], ['Sit Out', 16, 6, 12, 6]],
+      items: [['rug', 1, 1, 7, 4], ['chair', 2, 2, 3, 3]]
+    })]
+  }
+}
+
+test('all four exterior edges face inward and open only for a clear crossing to the first room', () => {
+  const [base] = reviewHome().floors
+  base.items = []
+  base.walls = []
+  for (const [x, z, u, v, dx, dz] of [
+    [-.16, 4, .16, 8, 1, 0], [19.84, 4, 20.16, 8, -1, 0],
+    [8, -.16, 12, .16, 0, 1], [8, 11.84, 12, 12.16, 0, -1]
+  ]) {
+    const floor = withRoutes({ ...base, openings: [['entry', x, z, u, v]] })
+    const entrance = floor.entrance!
+    assert.deepEqual(entrance.inward, [dx, dz])
+    const [center, landing] = entrance.path
+    assert.ok(!canPin(floor, center[0] - 1.58 * dx, center[1] - 1.58 * dz))
+    assert.ok(canPin(floor, center[0] - .16 * dx, center[1] - .16 * dz))
+    assert.ok(canPin(floor, ...landing))
+    const start = entranceView(entrance, 0)
+    assert.equal(start.angle, 0)
+    assert.ok((center[0] - start.pose.x) * dx + (center[1] - start.pose.z) * dz > 0)
+    assert.ok(Math.abs(-Math.sin(start.pose.yaw) - dx) < 1e-6)
+    assert.ok(Math.abs(-Math.cos(start.pose.yaw) - dz) < 1e-6)
+    const open = walkTest(floor, true, floor.openings[entrance.opening])
+    assert.ok(!open(start.pose.x, start.pose.z))
+    assert.ok(!walkTest(floor, true)(...center))
+    assert.ok(open(...center))
+    for (let i = 0; i <= 100; i++) {
+      const { pose, angle } = entranceView(entrance, i / 100)
+      const inside = (pose.x - center[0]) * dx + (pose.z - center[1]) * dz >= 0
+      if (inside) {
+        assert.equal(angle, Math.PI / 2)
+        assert.ok(open(pose.x, pose.z))
+      }
+    }
+    const end = entranceView(entrance, 1).pose
+    assert.deepEqual([end.x, end.z], landing)
+    assert.ok(walkTest(floor, true)(...landing))
+    assert.deepEqual(entrance.path.at(-1), floor.rooms[0].slice(1, 3))
+    assert.deepEqual(floor.routes, base.routes)
+  }
+  assert.equal(withRoutes(base).entrance, undefined)
+  base.openings = [['entry', 9.84, 1, 10.16, 4]]
+  assert.equal(withRoutes(base).entrance, undefined)
+  base.openings = [['entry', -.16, 4, .16, 8]]
+  base.items = [['chair', .2, 5, 2, 7]]
+  assert.equal(withRoutes(base).entrance, undefined)
+})
+
+test('the entrance takes a shorter step when the nearest route cell would hit furniture', () => {
+  const [base] = reviewHome().floors
+  const floor = withRoutes({
+    ...base, walls: [], openings: [['entry', -.16, 4, .16, 8]],
+    rooms: [['Dining', 8, 6, 9, 6]], items: [['chair', 4.45, 5, 6, 7]]
+  })
+  const open = walkTest(floor, true)
+  assert.ok(open(3.6875, 6) && !open(3.75, 6))
+  assert.ok(floor.entrance)
+  const [, landing, ...route] = floor.entrance.path
+  assert.ok(landing[0] < 3.6875 && open(...landing))
+  assert.ok(route.every(point => open(...point)))
+  assert.deepEqual(route.at(-1), [8, 6])
+})
+
+test('an older generated tour gains the same entrance in review, buyer links and offline downloads', async t => {
+  const { browser, store } = await fixture(t)
+  const owner = browser()
+  const builder = await owner('/signup', account(), 201)
+  const site = await owner('/communities', community, 201)
+  const source = await saveSource(store, builder.id, site.id, { file: null, links: [], title: 'Old drawing' })
+  const home = reviewHome()
+  const [floor] = home.floors
+  floor.openings.push(['entry', 19.6, 4, 20, 8])
+  floor.openings[0] = ['window', 19.6, 9, 20, 11]
+  const { files } = await rebuild(home, [])
+  // The old model has a door but no entrance route or camera information.
+  files.compressed = await offlineTour(home, files.plan)
+  const id = await savePreview(store, files, async write =>
+    store.insertPlan(builder.id, site.id, source.id, await write(), home.info))
+  const path = '/plans/' + id
+  const asset = (await store.plan(builder.id, id)).asset
+  const review = await owner(path + '/revision')
+  const parseHome = (html: string): Home => JSON.parse(html.match(/<script id="data" type="application\/json">(.*?)<\/script>/)![1])
+  const original = await owner(path + '/tour')
+  const preview = parseHome(original)
+  const entrance = preview.floors[0].entrance
+  assert.deepEqual(entrance?.inward, [-1, 0])
+  const frame = await owner(path + '/revision/assets/' + review.current + '/tour')
+  assert.deepEqual(parseHome(frame).floors[0].entrance, entrance)
+  assert.deepEqual((await rebuild(preview, [])).revised.floors[0].entrance, entrance)
+  await owner(path + '/download', undefined, 403)
+  await owner(path + '/review', { decision: 'approved', version: review.version })
+  const share = await owner('/communities/' + site.id + '/share', { ids: [id] }, 201)
+  assert.equal(await browser()('/s/' + share.token + path + '/tour'), original)
+  assert.equal(await owner(path + '/download'), original)
+  assert.equal((await store.plan(builder.id, id)).asset, asset)
+})
+
+async function privatePreview(t: TestContext) {
+  const { browser, store } = await fixture(t)
+  const owner = browser()
+  const signup = account()
+  const builder = await owner('/signup', signup, 201)
+  const site = await owner('/communities', community, 201)
+  const source = await saveSource(store, builder.id, site.id, { file: null, links: [], title: 'Test drawing' })
+  const home = reviewHome()
+  const { files } = await rebuild(home, [])
+  const id = await savePreview(store, files, async write =>
+    store.insertPlan(builder.id, site.id, source.id, await write(), home.info))
+  const route = '/plans/' + id
+  return { owner, signup, browser, store, site, id, route, review: route + '/revision' }
+}
+
+test('pins select the actual furnishing or opening and reject misplaced or obstructed dividers', () => {
+  const home = reviewHome()
+  const point = { level: 0, room: 0, pin: [2.5, 2.5] as [number, number] }
+  const target = { target: 0, other: 0, position: 0 }
+  const remove = propose(home, point, { ...target, kind: 'remove' })
+  const slider = propose(home, { ...point, pin: [19.8, 7] }, { ...target, kind: 'slider' })
+  assert.throws(() => propose(home, point, { ...target, kind: 'slider', target: 1 }), /Pin the exact/)
+  const divider = { kind: 'partition' as const, target: 1, other: 2, position: 500 }
+  assert.throws(() => propose(home, point, divider), /gap between/)
+  const blocked = propose(home, { ...point, pin: [6, 6] }, divider)
+  assert.throws(() => applyEdits(home, [blocked]), /crosses another object/)
+  const changed = applyEdits(home, [remove, slider, propose(home, undefined, divider)])
+  assert.equal(changed.floors[0].openings[0][0], 'slider')
+  assert.deepEqual(changed.floors[0].items.map(item => item[0]), ['rug'])
+  assert.equal(changed.floors[0].walls.length, 5)
+  assert.deepEqual(home, reviewHome())
+})
+
+test('explicit divider rooms take precedence over room numbers printed on a drawing', async t => {
+  const { store } = await fixture(t, false)
+  const home = reviewHome()
+  home.floors[0].rooms.unshift(['Living', 2, 8, 6, 8])
+  store.gemini = {
+    model: 'review-test',
+    async generate() {
+      return { reply: 'Sliding glass', suggestions: [{ kind: 'glass', target: 1, other: 3, position: 0 }] }
+    }
+  }
+  const { edits } = await discuss(store, 'owner', 'plan', home, [], [], {
+    message: 'Add sliding glass between the Dining and the Sit-Out at this pin.',
+    point: { level: 0, room: 2, pin: [10, 6] }
+  }, false)
+  assert.equal(edits[0].key, '0:divider:2:3')
+  assert.match(edits[0].label, /Dining and Sit Out/)
+  assert.deepEqual(edits[0].region, [9.88, .4, 10.12, 11.6])
+  home.floors[0].rooms.push(['Sit Out', 16, 9, 12, 9])
+  for (const suffix of ['', ' please', ' where I pinned', ', and use warmer lighting']) {
+    const ambiguous = await discuss(store, 'owner', 'plan', home, [], [], {
+      message: 'Add sliding glass between Dining and Sit Out' + suffix + '.'
+    }, false)
+    assert.deepEqual(ambiguous.edits, [], suffix)
+    assert.match(ambiguous.turn.reply, /Which two rooms/)
+  }
+
+  home.floors[0].rooms[2][0] = 'Study, East'
+  home.floors[0].rooms[3][0] = 'Study'
+  for (const suffix of [', and use warmer lighting.', ', then use warmer lighting.', '. Brighten the room.', ' and change the floor.']) {
+    const fullName = await discuss(store, 'owner', 'plan', home, [], [], {
+      message: 'Add sliding glass between Dining and Study, East' + suffix,
+      point: { level: 0, room: 1, pin: [10, 6] }
+    }, false)
+    assert.equal(fullName.edits[0]?.key, '0:divider:2:3', suffix)
+  }
+
+  // The brochure calls the guest room Bedroom 2. A distinct room named
+  // Bedroom must not override an otherwise correct suggestion for Guest.
+  home.floors[0].rooms[2][0] = 'Guest'
+  home.floors[0].rooms[3][0] = 'Bedroom'
+  for (const name of ['Bedroom 2', 'Bedroom (2)', 'Bedroom East']) {
+    const result = await discuss(store, 'owner', 'plan', home, [], [], {
+      message: 'Add sliding glass between Living and ' + name + '.',
+      point: { level: 0, room: 0, pin: [10, 6] }
+    }, false)
+    assert.equal(result.edits[0]?.key, '0:divider:1:3', name)
+  }
+})
+
+test('shrinking a pinned toilet reduces its rendered width and depth by 20%', () => {
+  const home = reviewHome()
+  home.floors[0].items = [['toilet', 1, 1, 3.25, 3.5]]
+  const point = { level: 0, room: 0, pin: [2, 2] as [number, number] }
+  const shrink = propose(home, point, { kind: 'shrink', target: 0, other: 0, position: 0 })
+  function size(model: Home) {
+    const shapes = new Shapes()
+    furnish(shapes, model.floors[0])
+    return new Box3().setFromObject(shapes.group).getSize(new Vector3())
+  }
+  const before = size(home)
+  const after = size(applyEdits(home, [shrink]))
+  assert.ok(Math.abs(after.x / before.x - .8) < .001)
+  assert.ok(Math.abs(after.z / before.z - .8) < .001)
+})
+
+test('an upstairs edit appears in both thumbnails and the offline floor plan', async () => {
+  const home = reviewHome()
+  home.floors.push({ ...structuredClone(home.floors[0]), label: 'Second floor' })
+  const edit = propose(home, { level: 1, room: 0 }, { kind: 'stone', target: 0, other: 0, position: 0 })
+  const original = await rebuild(home, [])
+  const updated = await rebuild(home, [edit])
+  for (const key of ['plan', 'doll'] as const) {
+    assert.ok(!original.files[key].equals(updated.files[key]), key + ' must show the upstairs change')
+  }
+  const html = gunzipSync(updated.files.compressed).toString()
+  assert.ok(html.includes('data:image/webp;base64,' + updated.files.plan.toString('base64')))
+})
+
+test('a private builder discussion persists across sign-ins and generates only one comparable, gated revision', async t => {
+  const { owner, browser, signup, store, site, route, review, id } = await privatePreview(t)
+  const other = browser()
+  await other('/signup', account(), 201)
+  await other(review, undefined, 404)
+  await browser()(review, undefined, 401)
+  const first = await owner(review)
+  assert.equal(first.state, 'draft')
+  assert.equal(first.version, 0)
+  assert.deepEqual(first.floors[0].rooms, ['Dining', 'Sit Out'])
+  const ask = review + '/ask'
+  const generate = review + '/generate'
+  const point = { level: 0, room: 0, pin: [10, 6] }
+  const input = { version: 0, message: 'These rooms look connected.', point }
+  await other(ask, input, 404)
+  await owner(generate, { version: 0 }, 409)
+  await owner(ask, { ...input, point: { ...point, pin: [-20, 50] } }, 400)
+  await owner(ask, { ...input, point: { ...point, level: 1 } }, 400)
+  const glass = { kind: 'glass', target: 1, other: 2, position: 0 }
+  store.gemini = {
+    model: 'review-test',
+    async generate({ text }) {
+      const { history, pin } = JSON.parse(text)
+      assert.deepEqual(pin, point.pin)
+      if (!history.length) return { reply: 'I assumed glass.', suggestions: [glass] }
+      assert.equal(history[0].message, input.message)
+      return { reply: 'Sliding glass', suggestions: [glass] }
+    }
+  }
+  const question = await owner(ask, input)
+  assert.deepEqual(question.turns[0].point, point)
+  assert.match(question.turns[0].reply, /glass divider or a solid partition/)
+  assert.equal(question.changes.length, 0)
+  await owner(ask, input, 409)
+  const answer = await owner(ask, { ...input, version: question.version, message: 'Add sliding glass where I pinned.' })
+  assert.deepEqual(answer.changes[0].region, [9.88, .4, 10.12, 11.6])
+  assert.match(answer.changes[0].label, /Dining and Sit Out/)
+  const reconnected = browser()
+  await reconnected('/login', signup)
+  assert.deepEqual(await reconnected(review), answer)
+  assert.equal((await owner('/workspace')).plans[0].tourReview, 'draft')
+  const warm = await owner(ask, { version: answer.version, message: 'Warm lighting' })
+  const soft = await owner(ask, { version: warm.version, message: 'Soft lighting' })
+  assert.equal(soft.changes.length, 2)
+  assert.match(soft.changes[1].label, /Soft/)
+  const dropped = await owner(review + '/remove', { index: 1, version: soft.version })
+  assert.deepEqual(dropped.changes, answer.changes)
+  const draft = await owner(ask, { version: dropped.version, message: 'Oak flooring' })
+  const version = draft.version
+  await owner(route + '/review', { decision: 'approved', version }, 409)
+  await owner(route + '/review', { decision: 'changes', version, feedback: 'Review the divider' })
+  const sent = await owner(review)
+  assert.equal(sent.state, 'submitted')
+  await owner(generate, { version: sent.version }, 409)
+  await owner(route + '/review', { decision: 'resume', version: sent.version })
+  const resumed = await owner(review)
+  assert.deepEqual(resumed.changes, draft.changes)
+  assert.equal(resumed.feedback, '')
+  await other(generate, { version: resumed.version }, 404)
+  const batch = { version: resumed.version }
+  const results = await Promise.all([owner(generate, batch, [200, 409]), reconnected(generate, batch, [200, 409])])
+  assert.equal(results.filter(value => value.error).length, 1)
+  const result = results.find(value => value.state === 'ready')
+  assert.equal(result.original, first.current)
+  assert.notEqual(result.current, first.current)
+  assert.deepEqual(await owner(review), result)
+  const workspace: Workspace = await owner('/workspace')
+  assert.equal(workspace.plans[0].tourReview, 'ready')
+  assert.equal(workspace.plans[0].status, 'preview')
+  assert.equal(workspace.plans.length, 1)
+  const asset = review + '/assets/'
+  for (const key of [result.current, result.original]) {
+    await other(asset + key + '/tour', undefined, 404)
+    await browser()(asset + key + '/plan', undefined, 401)
+    await owner(asset + key + '/download', undefined, 403)
+  }
+  await owner(asset + 'missing/tour', undefined, 404)
+  const original = await owner(asset + result.original + '/tour')
+  const revised = await owner(asset + result.current + '/tour')
+  const readModel = (html: string) => JSON.parse(html.match(/<script id="data" type="application\/json">(.*?)<\/script>/)![1])
+  assert.equal(readModel(original).review, true)
+  assert.deepEqual(readModel(original).floors, reviewHome().floors)
+  const floor = readModel(revised).floors[0] as Home['floors'][number]
+  assert.equal(floor.finish, 'oak')
+  assert.deepEqual(floor.openings.map(entry => entry[0]), ['window', 'slider', 'slider', 'door'])
+  assert.ok(floor.routes[0].every(p => walkTest(floor, true)(...p)))
+  assert.ok(!(await owner(asset + result.original + '/plan')).equals(await owner(route + '/plan')))
+  const communityPath = '/communities/' + site.id
+  const widget = { ids: [id], origin: 'https://example.test' }
+  await owner(route + '/download', undefined, 403)
+  await owner(communityPath + '/widget', widget, 404, 'PUT')
+  await owner(communityPath + '/share', { ids: [id] }, 404)
+  await owner(generate, { version: result.version }, 409)
+  await owner(review + '/remove', { version: result.version, index: 0 }, 409)
+  const followUp = await owner(ask, { ...input, version: result.version, message: 'Can we change the opening?' })
+  assert.equal(followUp.turns.at(-1).followUp, true)
+  assert.deepEqual(followUp.changes, result.changes)
+  await owner(route + '/review', { decision: 'approved' }, 409)
+  await owner(route + '/review', { decision: 'approved', version: result.version }, 409)
+  await owner(route + '/review', { decision: 'approved', version: followUp.version })
+  const download = await owner(route + '/download')
+  assert.equal(readModel(download).review, false)
+  assert.deepEqual(readModel(download).floors[0], floor)
+  assert.doesNotMatch(download, /These rooms look connected/)
+  assert.deepEqual((await owner(communityPath + '/widget', widget, 200, 'PUT')).ids, [id])
+  const link = await owner(communityPath + '/share', { ids: [id] }, 201)
+  assert.doesNotMatch(JSON.stringify(await browser()('/s/' + link.token)), /These rooms look connected|original_asset/)
+  await owner(ask, { ...input, version: followUp.version }, 409)
+})
+
+test('failed and interrupted generation preserve the original and release the included revision for retry', async t => {
+  const { owner, store, route, review, id } = await privatePreview(t)
+  const first = await owner(review + '/ask', { version: 0, message: 'Warm lighting' })
+  const original = await owner(route + '/tour')
+  const run = store.run.bind(store)
+  const failure = t.mock.method(store, 'run', async (sql: string, ...args: (string | number | null | Uint8Array)[]) => {
+    if (sql.includes('UPDATE planstead.plans SET asset=')) throw new Problem(503, 'Test registration failure')
+    return run(sql, ...args)
+  })
+  await owner(review + '/generate', { version: first.version }, 503)
+  failure.mock.restore()
+  const failed = await owner(review)
+  assert.equal(failed.current, first.current)
+  assert.equal(failed.state, 'draft')
+  assert.deepEqual(failed.changes, first.changes)
+  assert.ok((await owner(route + '/tour')) === original)
+  const interrupt = 'UPDATE planstead.tour_reviews SET processing_since=? WHERE plan_id=?'
+  await store.run(interrupt, Date.now(), id)
+  assert.equal((await owner(review)).state, 'generating')
+  assert.equal((await owner('/workspace')).plans[0].tourReview, 'generating')
+  await owner(review + '/generate', { version: failed.version }, 409)
+  await owner(route + '/review', { decision: 'approved', version: failed.version }, 409)
+  await store.run(interrupt, Date.now() - generationTimeout - 1000, id)
+  const retry = await owner(review + '/generate', { version: failed.version })
+  assert.equal(retry.state, 'ready')
+  assert.equal(retry.original, first.current)
+  assert.notEqual(retry.current, first.current)
+})
+
 test('changed drawings invalidate prior reviews and a failed read is retryable', async t => {
   const { store, browser } = await fixture(t)
   const owner = browser()
@@ -747,6 +1502,8 @@ test('Aspen Ridge live import, concurrent conversion, review and approved downlo
     assert.doesNotMatch(preview, /<script[^>]*\ssrc=|<img[^>]*src="https?:/)
     const model: Home = JSON.parse(preview.match(/<script id="data" type="application\/json">(.*?)<\/script>/)[1])
     assert.equal(model.info.name, 'Newberry')
+    assert.deepEqual(model.floors[0].entrance?.inward, [0, -1])
+    assert.equal(model.floors[1].entrance, undefined)
     assert.deepEqual(model.floors.map(f => f.rooms.length), [8, 8])
     for (const floor of model.floors) {
       assert.equal(floor.routes.length, floor.rooms.length - 1)

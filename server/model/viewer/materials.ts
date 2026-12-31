@@ -10,6 +10,7 @@ const finishes = {
   wall: ['#fff9ed', 'plaster', 8], ceiling: ['#fffdfa', 'plaster', 9],
   trim: ['#f9f5eb'], edge: ['#5a5549'], dark: ['#292b29'], charcoal: ['#50504c'],
   brass: ['#c29a5d'], silver: ['#c4c6c6'], glass: ['#c2d4d4'], black: ['#181a1c'],
+  pane: ['#8ab8c4'],
   oak: ['#c69a6d', 'oak', 5], walnut: ['#845439', 'wood', 6],
   timber: ['#593d30', 'wood', 6], planks: ['#e6c49c', 'planks', 10],
   tile: ['#f5ede1', 'ivory', 5], stone: ['#fffaf3', 'vein', 4],
@@ -141,8 +142,8 @@ export function batch(shapes: Shapes, maps: Maps, floor: Floor, furnished: boole
     if (!(mesh instanceof THREE.Mesh)) return
     const finish = mesh.name as Finish
     const [tint, texture] = finishes[finish]
-    const onFloor = ground.has(finish)
-    const id = finish === 'glow' ? 'glow' : (texture || '') + (onFloor ? ':ground' : '')
+    const onFloor = ground.has(finish) || (finish === floor.finish && mesh.position.y < 0)
+    const id = finish === 'glow' || finish === 'pane' ? finish : (texture || '') + (onFloor ? ':ground' : '')
     const geo: THREE.BufferGeometry = mesh.geometry
     geo.applyMatrix4(mesh.matrixWorld)
     const { position } = geo.attributes
@@ -186,6 +187,11 @@ export function batch(shapes: Shapes, maps: Maps, floor: Floor, furnished: boole
     const material = id === 'glow' ? new THREE.MeshBasicMaterial({ vertexColors: true })
       : new THREE.MeshLambertMaterial({ vertexColors: true, map: maps[texture] || null })
     if (surface === 'ground') material.aoMap = shadows ??= occlusion(floor, furnished)
+    if (id === 'pane') {
+      material.transparent = true
+      material.opacity = .26
+      material.depthWrite = false
+    }
     result.add(new THREE.Mesh(mergeGeometries(parts), material))
   }
   return result

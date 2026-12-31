@@ -58,6 +58,11 @@ header {
   display: grid; justify-items: center; gap: 10px; white-space: nowrap;
 }
 #hint { padding: 7px 14px; font-size: 12px; background: #1d2b25d1; pointer-events: none; }
+#enter {
+  background: var(--paper); color: var(--ink); font-size: 16px; min-height: 50px;
+  padding-inline: 24px 18px; gap: 10px; box-shadow: 0 6px 30px #17271e4a;
+}
+#enter:hover { background: #ffe0b6; }
 #stairs { background: var(--paper); color: var(--ink); }
 #step, #zoom { position: absolute; right: var(--edge); bottom: var(--foot); padding: 4px; gap: 0; }
 #prev, #minus, #plus { padding-inline: 10px; min-width: 38px; }
@@ -140,4 +145,15 @@ pre { white-space: pre-wrap; font-size: 12px; }
 @media (max-height: 475px) and (max-width: 715px) {
   #modes i { display: none; }
   #step, #zoom { bottom: 68px; }
+}
+.review.pinning #move, .review.pinning #step, .review.pinning #map { display: none; }
+@media (max-height: 475px) {
+  .review #roomCard { display: none; }
+  .review .tools { top: 0; right: 0; }
+  .review #modes button { height: 34px; min-height: 34px; }
+  .review #step, .review #zoom { bottom: 58px; }
+  .review #move { width: 69px; height: 69px; bottom: 58px; }
+  .review #move span { width: 34px; height: 34px; }
+  .review.overhead #zoom { padding: 1px; }
+  .review.overhead #zoom button { padding-inline: 6px; min-width: 32px; }
 }

@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { Floor, View } from '../types.ts'
+import type { Entrance, Floor, View } from '../types.ts'
 import { bounds } from '../walk.ts'
 
 export function viewpoint([, x, z, targetX, targetZ]: View) {
@@ -7,6 +7,20 @@ export function viewpoint([, x, z, targetX, targetZ]: View) {
 }
 
 export type Pose = ReturnType<typeof viewpoint>
+
+// The space outside the unit is only a camera approach. Proceed along the
+// doorway normal until the validated landing, then hand off to free walking.
+export function entranceView({ inward: [dx, dz], path }: Entrance, progress: number) {
+  const [[x, z], [u, v]] = path
+  const walk = THREE.MathUtils.smoothstep(progress, .2, 1)
+  const distance = THREE.MathUtils.lerp(-6.6, Math.hypot(u - x, v - z), walk)
+  const pose = {
+    x: x + dx * distance, z: z + dz * distance,
+    yaw: Math.atan2(-dx, -dz), pitch: THREE.MathUtils.lerp(-.23, -.12, walk)
+  }
+  const angle = THREE.MathUtils.smoothstep(progress, 0, .34) * Math.PI / 2
+  return { pose, angle }
+}
 
 export function eyeCamera(pose: Pose, aspect: number) {
   const camera = new THREE.PerspectiveCamera(aspect >= 1.2 ? 68 : 78, aspect, .035, 180)

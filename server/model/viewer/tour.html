@@ -20,7 +20,7 @@
         <button id="first">First floor</button><button id="second">Second floor</button>
       </div>
       <div class="tools">
-        <div class="glass switch" role="group" aria-label="Furniture">
+        <div id="furniture" class="glass switch" role="group" aria-label="Furniture">
           <button id="furnished">Furnished</button><button id="shell">Shell</button>
         </div>
         <button class="glass round" aria-label="Controls and model notes" id="help"><i data-icon="info"></i></button>
@@ -30,6 +30,7 @@
     <button id="map" class="glass" aria-label="Open overhead plan"><canvas id="mini" width="250" height="300"></canvas></button>
     <div id="move" class="glass" aria-label="Drag to walk"><span></span></div>
     <div class="center">
+      <button id="enter" class="glass" hidden>Enter home<i data-icon="right"></i></button>
       <button class="glass" id="stairs" hidden></button>
       <div class="glass" id="hint"></div>
       <div id="modes" class="glass switch" role="group" aria-label="Tour view">
@@ -53,15 +54,15 @@
     <button id="close" aria-label="Close help">×</button>
     <h1>Explore {{name}}</h1>
     <p>Choose a room or floor to jump there. Drag the scene to look around.
-      Walk with WASD, the arrow keys or the touch joystick. Switch floors at the top of the screen or near the stairs.</p>
+      Walk with WASD, the arrow keys or the touch joystick. <span id="switch-help">Switch floors at the top of the screen or near the stairs.</span></p>
     <p>Use <b>Dollhouse</b> to orbit the floor or <b>Plan</b> to look straight down. Tap a spot to enter that room.
-      <b>Tour</b> walks both floors automatically. Choose <b>Shell</b> to remove furniture and fittings.</p>
+      <b>Tour</b> walks through the rooms automatically. Choose <b>Shell</b> to remove furniture and fittings.</p>
     <h2>Model notes</h2><p id="description"></p>
     <details><summary>Credits</summary><pre>{{credits}}</pre></details>
   </dialog>
   <div id="loading" role="status">
     <h1>{{name}}</h1><p>Opening your 3D tour…</p>
-    <img alt="First and second floor plans" hidden src="{{fallback}}">
+    <img alt="Floor plan" hidden src="{{fallback}}">
   </div>
   <script id="data" type="application/json">{{data}}</script>
   <script>{{viewer}}</script>

@@ -11,9 +11,18 @@ export type Community = {
 }
 
 export type Detail = { label: string; value: string }
+export type Drawing = {
+  name: string
+  reference: string
+  rooms: Detail[]
+  layout: string
+  openings: string
+  planId?: string
+  crop?: number[]
+}
 export type PlanReading = {
   summary: string
-  levels: { name: string; reference: string; rooms: Detail[]; layout: string; openings: string }[]
+  levels: Drawing[]
   checks: string[]
 }
 export type Review = {
@@ -23,7 +32,52 @@ export type Review = {
   notes: Record<string, string>
   revision: number
 }
-export type ReviewStatus = { id: string; approved: boolean }
+export function layoutKey(index: number) {
+  return 'layout:' + index
+}
+
+export function drawingPrefix(drawing: Drawing) {
+  return drawing.name + ' · ' + drawing.reference + ' — '
+}
+
+export function roomLines(drawing: Drawing) {
+  return drawing.rooms.map(room => drawingPrefix(drawing) + room.label +
+    (room.value ? ' measures ' + room.value : '') + '.')
+}
+
+// Restoring missing rooms must not put a draft measurement back beside a
+// correction. Older reviews can have two distinct rooms with the same name.
+export function withoutSupersededDrafts(drawing: Drawing, notes: string) {
+  const lines = notes.split(/\r?\n/)
+  const superseded = new Set<string>()
+  roomLines(drawing).forEach((draft, i) => {
+    const { label } = drawing.rooms[i]
+    if (drawing.rooms.some((room, j) => j !== i && room.label === label)) return
+    const name = drawingPrefix(drawing) + label
+    if (lines.some(line => line.trim() !== draft &&
+      (line.trim() === name + '.' || line.trim().startsWith(name + ' measures ')))) {
+      superseded.add(draft)
+    }
+  })
+  return lines.filter(line => !superseded.has(line.trim())).join('\n')
+}
+
+// These measurements are embedded in the offline tour and its floor plan.
+// Supplementary builder notes can be changed independently of that model.
+export function modelNotes(drawing: Drawing, notes: string) {
+  const sizes: string[] = []
+  const extra: string[] = []
+  const prefix = drawingPrefix(drawing)
+  for (const line of notes.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (drawing.rooms.some(room => trimmed.startsWith(prefix + room.label + ' measures '))) sizes.push(trimmed)
+    else extra.push(line)
+  }
+  return { sizes: sizes.join('\n'), extra: extra.join('\n').trim() }
+}
+
+export type ReadyLayout = { name: string; reference: string; index: number; revision: number }
+export type ReviewStatus = { id: string; approved: boolean; ready?: ReadyLayout[] }
 export type PlanInfo = {
   name: string
   sqft: number
@@ -32,13 +86,14 @@ export type PlanInfo = {
   facing?: string
   rooms: Detail[]
   modelNote?: string
+  tourVersion?: number
   page?: number
   areas?: { carpet: number; balcony: number; common: number; external: number; saleable: number }
 }
 
 export type Plan = PlanInfo & { id: string }
 export function areaComparison(plans: Plan[]) {
-  if (plans.length !== 2) return
+  if (plans.length !== 2 || plans.some(plan => !plan.sqft)) return
   const [smaller, larger] = [...plans].sort((a, b) => a.sqft - b.sqft)
   if (smaller.sqft === larger.sqft) {
     return 'Both homes are listed at ' + smaller.sqft.toLocaleString('en-US') + ' sq ft.'
@@ -64,6 +119,33 @@ export type BuilderPlan = Plan & {
   communityIds: string[]
   sourceId: string | null
   status: 'preview' | 'changes' | 'approved'
+  feedback: string
+  tourReview?: 'draft' | 'generating' | 'ready'
+}
+
+export type ReviewPoint = { level: number; room: number; pin?: [x: number, z: number] }
+export type ReviewTurn = {
+  point?: ReviewPoint
+  location: string
+  message: string
+  reply: string
+  reference?: string
+  followUp?: boolean
+}
+export type ReviewChange = {
+  label: string
+  level: number
+  room?: number
+  region?: [number, number, number, number]
+}
+export type TourReview = {
+  version: number
+  state: 'draft' | 'generating' | 'ready' | 'submitted' | 'approved'
+  current: string
+  original?: string
+  floors: { label: string; rooms: string[] }[]
+  turns: ReviewTurn[]
+  changes: ReviewChange[]
   feedback: string
 }
 export type Listing = {

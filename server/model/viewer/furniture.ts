@@ -193,10 +193,14 @@ function storage(s: Shapes, w: number, d: number, kind: ItemKind) {
 
 function bathroom(s: Shapes, w: number, d: number, kind: ItemKind) {
   if (kind === 'toilet') {
+    // The fixture is modeled in a 2¼ by 2½ ft footprint. Scale all its
+    // parts together in the local axes, including the tank and button.
+    const depth = 2.5
+    s.group.scale.set(w / 2.25, 1, d / depth)
     s.oval('white', 0, 0, .13, 1.15, 1.4, 1.55)
-    s.box('white', 0, .36, -d / 2 + .34, 1.47, 2.26, .67, .12)
+    s.box('white', 0, .36, -depth / 2 + .34, 1.47, 2.26, .67, .12)
     s.oval('trim', 0, 1.24, .31, 1.39, .24, 1.7)
-    s.drum('silver', 0, 2.62, -d / 2 + .33, .1, .02)
+    s.drum('silver', 0, 2.62, -depth / 2 + .33, .1, .02)
     return
   }
   const bath = kind === 'bath'

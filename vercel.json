@@ -3,7 +3,7 @@
   "framework": "vite",
   "functions": {
     "api/index.ts": {
-      "includeFiles": "{dist/index.html,server/widget.js,server/supabase-ca.crt,server/model/**,showroom/**,node_modules/@fontsource*/**/*.woff2,node_modules/@esbuild/*/bin/esbuild,node_modules/three/**}",
+      "includeFiles": "{dist/index.html,server/widget.js,server/supabase-ca.crt,server/model/**,showroom/**,node_modules/@fontsource*/**/*.woff2,node_modules/@esbuild/*/bin/esbuild,node_modules/three/**,node_modules/@hyzyla/pdfium/dist/pdfium.wasm}",
       "maxDuration": 120
     }
   },

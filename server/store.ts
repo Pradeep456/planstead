@@ -8,11 +8,14 @@ import { Database, postgresPool } from './database.ts'
 import { supabaseConfig, type StoredFile, type SupabaseFiles } from './storage.ts'
 import { sampleName } from '../shared.ts'
 import { profileFor } from './model/profiles.ts'
+import { readyLayouts } from './pdfReview.ts'
 import { configuredGemini, type Gemini } from './gemini.ts'
 import type { Account, BuilderPlan, Community, Conversation, Lead, PlanInfo, SalesCollection, Source, Widget, Workspace } from '../shared.ts'
 
 export const root = dirname(dirname(fileURLToPath(import.meta.url)))
 export const dataDir = resolve(process.env.PLANSTEAD_DATA || join(homedir(), '.local/share/planstead'))
+// Vercel ends requests after two minutes. An interrupted build can then be retried.
+export const generationTimeout = 150_000
 export const samples: (PlanInfo & { asset: string })[] =
   JSON.parse(readFileSync(join(root, 'showroom/heights.json'), 'utf8'))
 export const sampleBrochureDigest = 'acb6451d98d5cdf4be07fceb97522fdf097bac07b8052f20a6af14fccbc7d031'
@@ -133,6 +136,13 @@ export class Store extends Database {
        WHERE account_id=? AND id=?`, owner, id))
   }
 
+  // Call under the tour lock before a builder or studio replaces any files.
+  async startReview(owner: string, id: string) {
+    await this.run(`INSERT INTO planstead.tour_reviews(plan_id,account_id,original_asset,original_info)
+      SELECT id,account_id,asset,info FROM planstead.plans WHERE id=? AND account_id=?
+      ON CONFLICT(plan_id) DO NOTHING`, id, owner)
+  }
+
   // Notes on a multi-plan brochure must be assigned to one layout. Drawing
   // notes follow the exact pair of sheets linked by the converter.
   async drawingNotes(community: string, plan: string) {
@@ -209,13 +219,17 @@ export class Store extends Database {
     const communities = await this.communities(owner)
     const placements = await this.all<{plan: string; community: string}>(
       'SELECT plan_id AS plan, community_id AS community FROM planstead.placements WHERE account_id=?', owner)
-    type PlanRow = Omit<StoredPlan, 'asset'> & { kind: string | null; notes: string | null }
+    type PlanRow = Omit<StoredPlan, 'asset'> & Pick<BuilderPlan, 'tourReview'> & { kind: string | null; notes: string | null }
     const planRows = await this.all<PlanRow>(
-      `SELECT p.id,p.info,p.status,p.feedback,p.source_id AS "sourceId",s.kind,r.notes
+      `SELECT p.id,p.info,p.status,p.feedback,p.source_id AS "sourceId",s.kind,r.notes,
+         CASE WHEN t.original_asset<>p.asset THEN 'ready'
+              WHEN t.processing_since>? THEN 'generating'
+              WHEN t.turns<>'[]' THEN 'draft' END AS "tourReview"
        FROM planstead.plans p LEFT JOIN planstead.sources s ON p.source_id=s.id
+       LEFT JOIN planstead.tour_reviews t ON t.plan_id=p.id AND t.account_id=p.account_id
        LEFT JOIN planstead.floor_designs d ON d.plan_id=p.id AND d.source_id=s.id
        LEFT JOIN planstead.plan_reviews r ON r.target=coalesce(d.id,s.id) AND r.source_id=s.id
-       WHERE p.account_id=? ORDER BY p.rowid`, owner)
+       WHERE p.account_id=? ORDER BY p.rowid`, Date.now() - generationTimeout, owner)
     const plans: BuilderPlan[] = planRows.map(({info, kind, notes, ...row}) => ({
       ...JSON.parse(info), ...row,
       drawingNotes: notes ? JSON.parse(notes)[kind === 'pdf' ? row.id : 'submission'] : undefined,
@@ -247,10 +261,15 @@ export class Store extends Database {
       const requested: string[] = selected.length ? selected : JSON.parse(ids)
       return { ...lead, plans: requested.map(id => plans.find(p => p.id === id)?.name || 'Plan') }
     })
-    const reviewRows = await this.all<{id: string; active: number | boolean}>(
-      `SELECT r.target AS id, r.notes<>'{}' AS active FROM planstead.plan_reviews r
-       JOIN planstead.sources s ON s.id=r.source_id WHERE s.account_id=?`, owner)
-    const reviews = reviewRows.map(row => ({ id: row.id, approved: Boolean(row.active) }))
+    const reviewRows = await this.all<{id: string; analysis: string | null; notes: string; revision: number}>(
+      `SELECT r.target AS id, r.notes, r.revision,
+         CASE WHEN s.kind='pdf' AND s.digest<>? THEN r.analysis END AS analysis
+       FROM planstead.plan_reviews r
+       JOIN planstead.sources s ON s.id=r.source_id WHERE s.account_id=?`, sampleBrochureDigest, owner)
+    const reviews = reviewRows.map(row => ({
+      id: row.id, approved: row.notes !== '{}',
+      ready: row.analysis ? readyLayouts(JSON.parse(row.analysis), JSON.parse(row.notes), row.revision) : undefined
+    }))
     const conversations = await this.all<Conversation>(
       `WITH history AS (
          SELECT v.id,s.community_id AS "communityId",s.advisor,v.channel,v.lead_id AS "leadId",

@@ -68,6 +68,18 @@ CREATE TABLE IF NOT EXISTS plans (
   FOREIGN KEY(account_id,source_id) REFERENCES sources(account_id,id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS tour_reviews (
+  plan_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  original_asset TEXT NOT NULL,
+  original_info TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 0,
+  turns TEXT NOT NULL DEFAULT '[]',
+  edits TEXT NOT NULL DEFAULT '[]',
+  processing_since BIGINT,
+  FOREIGN KEY(account_id,plan_id) REFERENCES plans(account_id,id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS floor_designs (
   rowid BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
   id TEXT PRIMARY KEY,

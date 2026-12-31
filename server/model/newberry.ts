@@ -5,6 +5,7 @@ import type { Profile } from './types.ts'
 // the two-car garage is used, and the optional exterior deck is omitted.
 export const newberry: Profile = {
   info: {
+    tourVersion: 2,
     name: 'Newberry',
     sqft: 2391,
     beds: 3,

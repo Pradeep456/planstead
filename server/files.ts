@@ -3,8 +3,11 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { createGunzip, gzipSync } from 'node:zlib'
 import { pipeline } from 'node:stream/promises'
+import { Readable } from 'node:stream'
 import type { Request, Response } from 'express'
 import { z } from 'zod'
+import type { PlanInfo } from '../shared.ts'
+import { viewerFor } from './model/archive.ts'
 import { Problem, required, root, Store } from './store.ts'
 import { frameAncestors } from './embedding.ts'
 
@@ -75,17 +78,21 @@ export async function stage(store: Store, sourceId: string, directory: string) {
   }
   return savePreview(store, { plan, doll, compressed: gzipSync(html) }, async write => {
     if (!replace) return store.insertPlan(source.owner, source.community, sourceId, await write(), info)
+    await store.lock('tour:' + replace)
+    await store.startReview(source.owner, replace)
     const changed = await store.run(
       `UPDATE planstead.plans SET asset=?,info=?,status='preview',feedback=''
        WHERE id=? AND account_id=? AND source_id=? AND status='changes'`,
       await write(), JSON.stringify(info), replace, source.owner, sourceId)
     if (!changed.changes) throw new Error('The plan must belong to this submission and be awaiting changes.')
+    await store.run(`UPDATE planstead.tour_reviews SET version=version+1, edits='[]', processing_since=NULL
+      WHERE plan_id=? AND account_id=?`, replace, source.owner)
     return replace
   })
 }
 
 export async function sendAsset(store: Store, req: Request, res: Response,
-  asset: string, file: string, allowDownload: boolean) {
+  asset: string, file: string, allowDownload: boolean, info: PlanInfo, review = false) {
   const bundled = asset.startsWith('heights-')
   const storage = bundled ? undefined : store.storage
   const prefix = 'models/' + asset + '/'
@@ -100,7 +107,9 @@ export async function sendAsset(store: Store, req: Request, res: Response,
   if (file === 'download' && !allowDownload) throw new Problem(403, 'Approve the tour to download it.')
   const path = join(folder, 'tour.html.gz')
   if (!storage && !existsSync(path)) throw new Problem(404, 'Tour unavailable.')
-  const input = storage ? await storage.stream(prefix + 'tour.html.gz') : createReadStream(path)
+  const viewer = await viewerFor(store, asset, info, review)
+  const input = viewer ? Readable.from([viewer])
+    : storage ? await storage.stream(prefix + 'tour.html.gz') : createReadStream(path)
   if (file === 'download') res.attachment('planstead-' + asset + '.html')
   res.type('html')
   res.set('Content-Security-Policy', [
