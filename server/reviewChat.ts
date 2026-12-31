@@ -105,13 +105,15 @@ function standaloneClaim(clause: string) {
   return text.charAt(0).toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? '' : '.')
 }
 
-// "This preview" names a source. "That doorway is wider in the preview"
-// still needs the preceding sentence to identify which doorway it means.
+// A named source or a doorway located by both rooms can stand alone.
+// "That doorway is wider in the preview" still needs the previous sentence.
 function continuesClaim(clause: string) {
   if (/^(?:it|its|they|their)\b/i.test(clause)) return true
   if (!/^(?:this|that|these|those)\b/i.test(clause)) return false
-  const subject = clause.split(predicate, 1)[0].split(openingReference, 1)[0]
-  return !drawingReference.test(subject) && !previewReference.test(subject)
+  const subject = clause.split(predicate, 1)[0]
+  const [source, location] = subject.split(openingReference, 2)
+  if (location && /\bbetween\s+.+?\s+and\s+\S/i.test(location) && previewReference.test(clause)) return false
+  return !drawingReference.test(source) && !previewReference.test(source)
 }
 
 function openingEvidence(notes?: string) {
