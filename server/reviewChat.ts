@@ -162,17 +162,20 @@ function isDivider({ kind }: Suggestion | Edit) {
   return kind === 'glass' || kind === 'partition'
 }
 
+function normalizeRoomText(text: string) {
+  return text.toLowerCase().replace(/&/g, ' and ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/^the /, '')
+}
+
 // A brochure can number rooms differently from the walkthrough. Resolve an
 // explicit "between A and B" against the active floor before validating the pin.
 function namedDividerRooms(floor: Floor, message: string) {
-  const normalize = (text: string) => text.toLowerCase().replace(/&/g, ' and ')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/^the /, '')
   const parts = message.split(/\bbetween\b/i)
   if (parts.length !== 2) return
   // Punctuation can be part of a room name. Match the complete floor labels
   // first, before interpreting any words left over as instructions.
-  const pair = normalize(parts[1])
-  const names = floor.rooms.map(([name]) => normalize(name))
+  const pair = normalizeRoomText(parts[1])
+  const names = floor.rooms.map(([name]) => normalizeRoomText(name))
   const matches: { target: number; other: number; suffix: string }[] = []
   names.forEach((first, i) => {
     const prefix = first + ' and '
@@ -195,11 +198,15 @@ function namedDividerRooms(floor: Floor, message: string) {
   if (suffix && !/^(?:and|then|also|please|at (?:this|the|my) pin|where I pinned)\b/i.test(suffix)) {
     const separators = parts[1].matchAll(/[,;.!?\n]+/g)
     const separate = Array.from(separators).some(boundary =>
-      normalize(parts[1].slice(boundary.index + boundary[0].length)) === suffix)
+      normalizeRoomText(parts[1].slice(boundary.index + boundary[0].length)) === suffix)
     if (!separate) return
   }
   return { target, other }
 }
+
+// A pin persists while the builder asks about other rooms. Only answer from
+// the pin alone when the builder points to an opening without naming a room.
+const pinnedOpening = /\b(?:this|that|the pinned) (?:sliding )?(?:glass |solid )?(?:door|window|divider|opening|partition|slider|panel)\b/i
 
 function appliedOpening(edits: Edit[], floor: Floor, message: string, point?: ReviewPoint) {
   const level = point?.level ?? 0
@@ -210,7 +217,9 @@ function appliedOpening(edits: Edit[], floor: Floor, message: string, point?: Re
     return edits.find(edit => edit.key === key)
   }
   const pin = point?.pin
-  if (!pin) return
+  if (!pin || !pinnedOpening.test(message)) return
+  const question = ' ' + normalizeRoomText(message) + ' '
+  if (floor.rooms.some(([name]) => question.includes(' ' + normalizeRoomText(name) + ' '))) return
   return edits.find(edit => edit.level === level && edit.region && contains(edit.region, ...pin) &&
     (isDivider(edit) || edit.kind === 'slider' || edit.kind === 'window'))
 }
@@ -280,6 +289,7 @@ export async function discuss(store: Store, owner: string, plan: string, home: H
     })
     const prompt = followUp ? instruction + `
 The included revision has already been generated. The current model includes all applied changes.
+Answer about the opening named in the question even if a different opening is pinned.
 Describe the relevant applied choices when comparing the revised preview with the drawing.
 Do not ask the builder to confirm an existing choice again.
 Answer questions, ask for clarification, or help the builder describe further corrections for the studio.

@@ -827,6 +827,7 @@ test('a selected PDF layout creates one private preview and requires separate to
       if (context.name) return { match: false }
       assert.equal(files.length, 0)
       assert.doesNotMatch(text, /An unrelated window/)
+      if (context.message.includes('window')) return { reply: 'The preview has a Sit Out window.', suggestions: [] }
       if (context.applied) return { reply: 'Both the drawing and the revised preview show a glass door.', suggestions: [] }
       return { reply: 'The saved notes say ' + context.openingNotes + '.', suggestions: [] }
     }
@@ -853,6 +854,11 @@ test('a selected PDF layout creates one private preview and requires separate to
   const pinnedQuestion = 'Is this glass door in the drawing or the revised preview?'
   const atDivider = await compare(pinnedQuestion, { level: 0, room: 0, pin: [10, 6] })
   assert.ok(atDivider.turn.reply.includes(applied.label))
+  for (const opening of ['the Sit Out window in this preview', 'this window in Sit-Out in the preview']) {
+    const windowQuestion = await compare('Does the drawing specify glass for ' + opening + '?',
+      { level: 0, room: 0, pin: [10, 6] })
+    assert.equal(windowQuestion.turn.reply, 'The preview has a Sit Out window.')
+  }
   const elsewhere = await compare(pinnedQuestion, { level: 0, room: 1, pin: [19.8, 7] })
   assert.doesNotMatch(elsewhere.turn.reply, /glass|please confirm/i)
   await owner(route + '/review', { decision: 'approved', version: legacyFollowUp.version })
