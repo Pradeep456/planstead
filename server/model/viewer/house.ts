@@ -103,7 +103,7 @@ function shell(floor: Floor, upstairs: boolean, cutaway: boolean) {
   const height = cutaway ? 3.52 : floor.height
   for (const slab of floor.slabs) {
     const [x, z, u, v] = slab
-    if (upstairs && z < stairs[1] && v > stairs[3]) {
+    if (upstairs && stairs && z < stairs[1] && v > stairs[3]) {
       scene.panel('planks', [x, z, u, stairs[1]], -.25, .25)
       scene.panel('planks', [x, stairs[1], stairs[0], stairs[3]], -.25, .25)
       scene.panel('planks', [stairs[2], stairs[1], u, stairs[3]], -.25, .25)
@@ -119,7 +119,7 @@ function shell(floor: Floor, upstairs: boolean, cutaway: boolean) {
     scene.panel('trim', [x - .04, z - .04, u + .04, v + .04], 0, .41)
   }
   for (const entry of floor.openings) opening(scene, entry, height)
-  staircase(scene, stairs, upstairs)
+  if (stairs) staircase(scene, stairs, upstairs)
   return scene
 }
 

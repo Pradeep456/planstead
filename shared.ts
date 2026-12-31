@@ -11,9 +11,17 @@ export type Community = {
 }
 
 export type Detail = { label: string; value: string }
+export type Drawing = {
+  name: string
+  reference: string
+  rooms: Detail[]
+  layout: string
+  openings: string
+  planId?: string
+}
 export type PlanReading = {
   summary: string
-  levels: { name: string; reference: string; rooms: Detail[]; layout: string; openings: string }[]
+  levels: Drawing[]
   checks: string[]
 }
 export type Review = {
@@ -23,7 +31,21 @@ export type Review = {
   notes: Record<string, string>
   revision: number
 }
-export type ReviewStatus = { id: string; approved: boolean }
+export function layoutKey(index: number) {
+  return 'layout:' + index
+}
+
+export function drawingPrefix(drawing: Drawing) {
+  return drawing.name + ' · ' + drawing.reference + ' — '
+}
+
+export function roomLines(drawing: Drawing) {
+  return drawing.rooms.map(room => drawingPrefix(drawing) + room.label +
+    (room.value ? ' measures ' + room.value : '') + '.')
+}
+
+export type ReadyLayout = { name: string; reference: string; index: number; revision: number }
+export type ReviewStatus = { id: string; approved: boolean; ready?: ReadyLayout[] }
 export type PlanInfo = {
   name: string
   sqft: number
@@ -38,7 +60,7 @@ export type PlanInfo = {
 
 export type Plan = PlanInfo & { id: string }
 export function areaComparison(plans: Plan[]) {
-  if (plans.length !== 2) return
+  if (plans.length !== 2 || plans.some(plan => !plan.sqft)) return
   const [smaller, larger] = [...plans].sort((a, b) => a.sqft - b.sqft)
   if (smaller.sqft === larger.sqft) {
     return 'Both homes are listed at ' + smaller.sqft.toLocaleString('en-US') + ' sq ft.'

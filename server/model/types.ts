@@ -16,13 +16,13 @@ export type Layout = {
   slabs: Rect[]
   tile: Rect[]
   garage?: Rect
-  stairs: Rect
+  stairs?: Rect
   openings: Opening[]
   rooms: View[]
   items: Item[]
   pictures: Picture[]
 }
-export type Calibration = Layout & { pixelsPerFoot: number }
+export type Calibration = Layout & { pixelsPerFoot: number; stairs: Rect }
 export type Floor = Layout & { walls: Rect[] }
 export type Position = [x: number, z: number]
 export type TourFloor = Floor & { routes: Position[][] }

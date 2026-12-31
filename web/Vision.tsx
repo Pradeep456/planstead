@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ArrowUpRight, Box, Check, FileSearch, LoaderCircle, ScanLine } from 'lucide-react'
-import type { BuilderPlan, Design, Review, Source, Workspace } from '../shared.ts'
+import { drawingPrefix, layoutKey, roomLines, type BuilderPlan, type Design, type ReadyLayout,
+  type Review, type Source, type Workspace } from '../shared.ts'
 import { api, useAction } from './api'
 import { Alert, Modal } from './ui'
 
@@ -11,29 +12,38 @@ type Props = {
   refresh: () => Promise<unknown>
   design?: Design
   convert?: () => Promise<void>
+  prepare?: (source: Source, layout: ReadyLayout) => void
 }
 
-function ReviewEditor({ path, source, design, workspace, convert, refresh, initial, close }: Props & {
+function ReviewEditor({ path, source, design, workspace, convert, prepare, refresh, initial, close }: Props & {
   initial: Review; close: () => void
 }) {
   const [review, setReview] = useState(initial)
   const { analysis } = review
   const plans = workspace.plans.filter(p => !design && p.sourceId === source.id)
-  const [scope, select] = useState('submission')
-  const [level, choose] = useState(0)
+  // Keep the original plan selector for bundled or manually staged tours.
+  const automatic = prepare && (!plans.length || analysis.levels.some(level => level.planId))
+  const selected = analysis.levels.findIndex((item, i) => !item.planId && review.notes[layoutKey(i)])
+  const [level, choose] = useState(Math.max(0, selected))
   const floor = analysis.levels[level]
+  const [assignment, select] = useState('submission')
+  const scope = automatic ? floor.planId || layoutKey(level) : assignment
+  const newLayout = automatic && !floor.planId
   const sheet = level + 1
   const [zoom, enlarge] = useState(false)
   const [drafts, edit] = useState(review.notes)
-  const notes = drafts[scope] ?? ''
+  const rooms = roomLines(floor)
+  const notes = drafts[scope] ?? (newLayout ? rooms.join('\n') : '')
   const assigned = design || scope !== 'submission'
   const action = useAction()
   const [saved, setSaved] = useState('')
   const page = floor.reference.match(/\d+/)?.[0] || 1
   const original = '/api' + path + (design ? '/designs/' + design.id + '/floors/' + sheet :
     '/sources/' + source.id + '?view=1#page=' + page)
-  const rooms = floor.rooms.map(room => floor.name + ' · ' + floor.reference + ' — ' + room.label +
-    (room.value ? ' measures ' + room.value : '') + '.')
+  function prepareLayout(revision: number) {
+    close()
+    prepare?.(source, { index: level, name: floor.name, reference: floor.reference, revision })
+  }
   function update(text: string) {
     edit({ ...drafts, [scope]: text })
     setSaved('')
@@ -43,11 +53,13 @@ function ReviewEditor({ path, source, design, workspace, convert, refresh, initi
   }
   function save(text: string, startTour = false) {
     void action.run(async () => {
+      if (newLayout && text && text === review.notes[scope]) return prepareLayout(review.revision)
       const result = await api<Review>(path + '/vision/' + review.id, {
         notes: text, scope, revision: review.revision
       }, 'PUT')
       setReview(result)
       update(result.notes[scope] ?? '')
+      if (newLayout && text) return prepareLayout(result.revision)
       setSaved(text ? 'Notes approved.' : 'Approval removed.')
       await refresh()
       if (startTour && convert) {
@@ -79,10 +91,14 @@ function ReviewEditor({ path, source, design, workspace, convert, refresh, initi
           <small>Gemini draft · {review.model}</small>
           <p>{analysis.summary}</p>
         </div>
-        <label>Extracted floor
-          <select value={level} onChange={e => choose(Number(e.target.value))}>
+        <label>{automatic ? 'Layout to prepare' : 'Extracted floor'}
+          <select value={level} disabled={action.busy} onChange={e => {
+            choose(Number(e.target.value))
+            setSaved('')
+            action.clear()
+          }}>
             {analysis.levels.map((item, i) =>
-              <option key={i} value={i}>{item.name} · {item.reference}</option>)}
+              <option key={i} value={i}>{item.name} · {item.reference}{item.planId ? ' · Modeled' : ''}</option>)}
           </select>
         </label>
         <div>
@@ -96,7 +112,10 @@ function ReviewEditor({ path, source, design, workspace, convert, refresh, initi
           <strong>Verify against the source</strong>
           <ul>{analysis.checks.map((text, i) => <li key={i}>{text}</li>)}</ul>
         </div>}
-        {plans.length > 0 && <label>Save notes for
+        {automatic && review.notes.submission && <details className="drawing-notes">
+          <summary>Earlier submission notes</summary><p>{review.notes.submission}</p>
+        </details>}
+        {!automatic && plans.length > 0 && <label>Save notes for
           <select value={scope} disabled={action.busy} onChange={event => { select(event.target.value); setSaved('') }}>
             <option value="submission">Modeling team only</option>
             {plans.map(plan => <option key={plan.id} value={plan.id}>{plan.name}</option>)}
@@ -104,12 +123,14 @@ function ReviewEditor({ path, source, design, workspace, convert, refresh, initi
         </label>}
         <div>
           <h3>Builder notes</h3>
+          {newLayout && <p>Approve just <strong>{floor.name} · {floor.reference}</strong> to start a single-floor 3D preview.
+            Check room sizes and units against the PDF first.</p>}
           <p>{assigned ? 'Chat can use these notes once the tour is approved in this community.' :
             'The modeling team can use these notes to prepare a preview.'} Check each line and remove uncertain details.</p>
           <div className="row">
             <button className="link-btn" disabled={action.busy} onClick={() => include(rooms)}>+ Rooms on this floor</button>
             <button className="link-btn" disabled={action.busy || !floor.layout}
-              onClick={() => include([floor.name + ' · ' + floor.reference + ' — ' + floor.layout])}>+ Layout</button>
+              onClick={() => include([drawingPrefix(floor) + floor.layout])}>+ Layout</button>
           </div>
           <textarea rows={5} value={notes} aria-label="Builder notes" maxLength={8000} disabled={action.busy}
             placeholder="Add verified details here, one per line." onChange={e => update(e.target.value)}/>
@@ -119,7 +140,10 @@ function ReviewEditor({ path, source, design, workspace, convert, refresh, initi
         {saved && <p className="notice" role="status">{saved}</p>}
         <div className="row">
           <button className={'btn' + (convert ? ' outline' : '')} onClick={() => save(notes)}
-            disabled={action.busy || !notes.trim() || notes.length > 8000}><Check/>Approve notes</button>
+            disabled={action.busy || !notes.trim() || notes.length > 8000}>
+            {newLayout ? <><Box/>{notes === review.notes[scope] ? 'Prepare 3D preview' : 'Approve layout & prepare 3D'}</> :
+              <><Check/>Approve notes</>}
+          </button>
           {convert && <button className="btn" onClick={() => save(notes, true)}
             disabled={action.busy || !notes.trim() || notes.length > 8000}><Box/>Approve &amp; convert to 3D</button>}
           {review.notes[scope] && <button className="link-btn" disabled={action.busy}
@@ -140,6 +164,12 @@ export function Vision(props: Props) {
   const { busy, error, run } = useAction()
   if (!props.workspace.model && !status) return <small>Configure Gemini on the server for drawing review.</small>
   return <div className="vision-trigger">
+    {status?.ready?.map(layout => <div className="ready-layout" key={layout.index}>
+      <div><strong>{layout.name}</strong><small>{layout.reference} · Layout approved</small></div>
+      <button className="btn" disabled={busy} onClick={() => props.prepare?.(props.source, layout)}>
+        <Box/>Prepare 3D preview
+      </button>
+    </div>)}
     <button className="link-btn" disabled={busy} onClick={() => run(async () => {
       const data = await api<Review>(props.path + '/vision/' + id, {})
       setReview(data)

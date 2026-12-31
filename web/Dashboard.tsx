@@ -1,9 +1,9 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  ArrowUpRight, Box, Building2, ChevronDown, CircleCheck, Clock, Download, FileText,
-  FolderOpen, Inbox, Layers, LogOut, Mail, MessageCircle, Phone, Plus, QrCode, Settings2, X
+  ArrowUpRight, Box, Building2, ChevronDown, CircleCheck, Download, FileText,
+  FolderOpen, Inbox, Layers, LoaderCircle, LogOut, Mail, MessageCircle, Phone, Plus, QrCode, Settings2, X
 } from 'lucide-react'
-import { leadStatuses, type BuilderPlan, type Lead, type Source, type Workspace } from '../shared.ts'
+import { leadStatuses, type BuilderPlan, type Lead, type ReadyLayout, type Source, type Workspace } from '../shared.ts'
 import { Vision } from './Vision'
 import { api, rootFor, useAction, useWorkspace } from './api'
 import { Alert, Brand, Modal, ModelNotes, Summary, Tour, Wait } from './ui'
@@ -53,9 +53,12 @@ function InboxList({ leads, path, refresh }: { leads: Lead[]; path: string; refr
   </div>
 }
 
-function Submissions({ path, sources, plans, communityId, finish, workspace, refresh }: {
+type Preparation = { source: Source; layout: ReadyLayout; error?: string }
+
+function Submissions({ path, sources, plans, finish, workspace, refresh, prepare, preview }: {
   workspace: Workspace; refresh: () => Promise<unknown>
-  path: string; sources: Source[]; plans: BuilderPlan[]; communityId: string; finish: (text: string) => Promise<void>
+  prepare: (source: Source, layout: ReadyLayout) => void; preview: (id: string) => Promise<void>
+  path: string; sources: Source[]; plans: BuilderPlan[]; finish: (text: string) => Promise<void>
 }) {
   const { busy, run, error } = useAction()
   if (!sources.length) return <Empty icon={<FolderOpen/>} title="No submissions">
@@ -65,6 +68,8 @@ function Submissions({ path, sources, plans, communityId, finish, workspace, ref
     <Alert message={error}/>
     {sources.map(source => {
       const prepared = plans.filter(plan => plan.sourceId === source.id)
+      const review = workspace.reviews.find(item => item.id === source.id)
+      const pdfStatus = review?.ready?.length ? 'Ready for 3D' : review ? 'Review layouts' : 'Ready to read'
       return <article className="surface source" key={source.id}>
         <div className="row">
           <FileText/>
@@ -72,16 +77,23 @@ function Submissions({ path, sources, plans, communityId, finish, workspace, ref
             <h3>{source.title}</h3>
             <small>{new Date(source.createdAt).toLocaleDateString()} · {source.designs.length ?
               source.designs.length + ' floor plans · ' + prepared.length + ' modeled' : prepared.length ?
-              prepared.length + ' modeled' : source.links.length ? 'Choose a PDF below' : 'Pending manual review'}</small>
+              prepared.length + ' modeled' : source.kind === 'pdf' ? pdfStatus :
+                source.links.length ? 'Choose a PDF below' : 'No drawings found'}</small>
           </div>
           {source.kind === 'pdf' && <a className="icon" aria-label="Download submitted PDF" href={'/api' + path + '/sources/' + source.id}><Download/></a>}
         </div>
-        {source.kind === 'pdf' && <Vision path={path} workspace={workspace} refresh={refresh} source={source}/>}
+        {source.kind === 'pdf' && <>
+          <Vision path={path} workspace={workspace} refresh={refresh} source={source} prepare={prepare}/>
+          {prepared.filter(plan => plan.status === 'preview').map(plan =>
+            <button className="link-btn" key={plan.id} disabled={busy} onClick={() => run(() => preview(plan.id))}>
+              <Box/>Review {plan.name} in 3D
+            </button>)}
+        </>}
         {source.links.map(url => <div className="source-link row" key={url}>
           <a className="grow" target="_blank" rel="noreferrer" href={url}>{url}</a>
           <button className="btn outline" disabled={busy} onClick={() => run(async () => {
-            await api(path + '/communities/' + communityId + '/sources', { url })
-            await finish('Selected PDF saved for modeling.')
+            await api(path + '/communities/' + source.communityId + '/sources', { url })
+            await finish('PDF saved. Read it with Gemini to review the layouts.')
           })}>Add PDF</button>
         </div>)}
       </article>
@@ -107,6 +119,8 @@ export function Dashboard({ demo }: {demo: boolean}) {
   const [tab, choose] = useState<Tab>(tabs.find(t => t.id === params.get('tab'))?.id || 'plans')
   const [dialog, open] = useState<Dialog | null>(null)
   const [current, setCurrent] = useState<BuilderPlan>()
+  const [preparation, showPreparation] = useState<Preparation>()
+  const active = useRef<Preparation | undefined>(undefined)
   const [notice, notify] = useState('')
   const { data, error, load } = useWorkspace(demo)
   const action = useAction()
@@ -131,6 +145,8 @@ export function Dashboard({ demo }: {demo: boolean}) {
   const unread = leads.filter(lead => lead.status === 'New').length
   const sources = data.sources.filter(source => source.communityId === community?.id)
   const catalogs = sources.filter(source => source.designs.length)
+  const pendingPdfs = sources.filter(source => source.kind === 'pdf' &&
+    (!plans.some(plan => plan.sourceId === source.id) || data.reviews.find(r => r.id === source.id)?.ready?.length))
   const planTab = tab === 'plans' || tab === 'sources'
   const close = () => open(null)
   function changeTab(next: Tab) {
@@ -151,14 +167,39 @@ export function Dashboard({ demo }: {demo: boolean}) {
   function canReview(plan: BuilderPlan) {
     return !demo && plan.status === 'preview'
   }
-  async function preview(id: string) {
+  async function preview(id: string, job?: Preparation) {
     const fresh = await load()
+    if (job && active.current !== job) return
     const plan = fresh?.plans.find(p => p.id === id)
     if (!plan) throw new Error('Refresh the dashboard to view your model.')
+    if (job) dismissPreparation()
     setCurrent(plan)
-    notify('')
+    changeTab('plans')
     open(canReview(plan) ? 'conversion' : 'tour')
   }
+  function dismissPreparation() {
+    active.current = undefined
+    showPreparation(undefined)
+  }
+  async function prepare(source: Source, layout: ReadyLayout) {
+    const job = { source, layout }
+    active.current = job
+    showPreparation(job)
+    try {
+      const { id } = await api<{ id: string }>(path + '/vision/' + source.id + '/convert', {
+        index: layout.index, revision: layout.revision
+      })
+      await preview(id, job)
+    } catch (error) {
+      if (active.current === job) {
+        showPreparation({ ...job, error: error instanceof Error ? error.message : 'Please retry the preview.' })
+      }
+      void action.run(load)
+    }
+  }
+  const submissions = (items: Source[]) => <Submissions path={path} sources={items} plans={plans}
+    workspace={data} refresh={load} finish={text => finish('sources', text)}
+    prepare={prepare} preview={preview}/>
   const builderPrompt = <div className="notice row">
     <span className="grow">This sample is read-only. Sign in to add communities and floor plans.</span>
     <a className="link-btn" href="/workspace">Builder login <ArrowUpRight/></a>
@@ -228,12 +269,13 @@ export function Dashboard({ demo }: {demo: boolean}) {
         {demo && builderPrompt}
         {notice && <div className="notice row" role="status"><CircleCheck/><span className="grow">{notice}</span>
           <button onClick={() => notify('')} aria-label="Dismiss" className="icon"><X/></button></div>}
-        {!demo && tab === 'plans' && !plans.length && !catalogs.length &&
-          <Empty icon={sources.length ? <Clock/> : <Layers/>} title={sources.length ? 'Waiting for previews' : 'Add your first plan'}>
-            {sources.length ? <><p>The modeling team will review your submissions.</p>
-              <button className="link-btn" onClick={() => changeTab('sources')}>Check submissions <ArrowUpRight/></button></> :
+        {!demo && tab === 'plans' && !plans.length && !catalogs.length && !pendingPdfs.length &&
+          <Empty icon={<Layers/>} title={sources.length ? 'Choose a floor plan' : 'Add your first plan'}>
+            {sources.length ? <><p>Check the submitted links or upload a floor plan PDF.</p>
+              <button className="link-btn" onClick={() => changeTab('sources')}>Open submissions <ArrowUpRight/></button></> :
               <p>Submit a PDF or a project URL. Your 3D models will appear here for review and download.</p>}
           </Empty>}
+        {!demo && tab === 'plans' && pendingPdfs.length > 0 && submissions(pendingPdfs)}
         {tab === 'plans' && plans.length > 0 && <>
             <div className="library">{plans.map(plan => <article className="plan-row surface" key={plan.id}>
               <img src={'/api' + path + '/plans/' + plan.id + '/doll'} alt=""/>
@@ -252,27 +294,45 @@ export function Dashboard({ demo }: {demo: boolean}) {
                 {!demo && plan.status === 'approved' && <a className="btn outline" href={'/api' + path + '/plans/' + plan.id + '/download'}>
                   <Download/>Download
                 </a>}
+                {!demo && community.hosted && plan.status === 'approved' &&
+                  <button className="link-btn" onClick={() => changeTab('chat')}><MessageCircle/>Website chat</button>}
               </div>
             </article>)}</div>
             <ModelNotes plans={plans}/>
           </>}
         {!demo && tab === 'plans' && catalogs.map(source =>
           <Designs key={source.id} path={path} source={source} refresh={load} preview={preview} workspace={data}/>)}
-        {tab === 'sources' && <Submissions path={path} sources={sources} plans={plans} communityId={community.id}
-          workspace={data} refresh={load} finish={text => finish('sources', text)}/>}
+        {tab === 'sources' && submissions(sources)}
         {tab === 'leads' && <>
           <Conversations key={community.id} path={path} conversations={conversations} leads={leads}/>
           {conversations.length > 0 && <h3 className="follow-ups">Follow-up requests · {leads.length}</h3>}
           {(leads.length > 0 || !conversations.length) && <InboxList leads={leads} path={path} refresh={demo ? undefined : load}/>}
         </>}
         {tab === 'chat' && <WebsiteChat key={community.id} path={path} community={community} plans={approved}
-          refresh={load} model={data.model} settings={() => changeTab('settings')}
+          refresh={load} model={data.model} settings={() => changeTab('settings')} floorPlans={() => changeTab('plans')}
           widget={data.widgets.find(widget => widget.communityId === community.id)}/>}
         {tab === 'settings' && <div className="surface settings">
           <CommunityForm key={community.id} path={path} current={community} saved={() => finish('settings', 'Community settings saved.')}/>
         </div>}
 
         {!demo && <>
+          {preparation && <Modal title={preparation.error ? 'Preview needs attention' : 'Preparing 3D preview'}
+            close={dismissPreparation}>
+            <div className="stack" role="status">
+              <h3>{preparation.layout.name} · {preparation.layout.reference}</h3>
+              <p className="row"><CircleCheck/>Layout approval saved</p>
+              {preparation.error ? <>
+                <Alert message={preparation.error}/>
+                <div className="row spread">
+                  <button className="link-btn" onClick={dismissPreparation}>Back to layouts</button>
+                  <button className="btn" onClick={() => prepare(preparation.source, preparation.layout)}>Retry preview</button>
+                </div>
+              </> : <>
+                <p className="row"><LoaderCircle className="spinner"/>Tracing walls and checking walking routes…</p>
+                <p>The tour will open for your review. If you close this window, find it in Floor plans.</p>
+              </>}
+            </div>
+          </Modal>}
           {dialog === 'share' && <Handoff close={close} data={{ ...community, demo, company: data.account.company, plans: approved }}
             chosen={[]} communityId={community.id}/>}
           {dialog === 'community' && <Modal title="New community" close={close}><CommunityForm path={path} saved={created}/></Modal>}

@@ -59,11 +59,11 @@ export function PlanSelect({ plans, active, onChange, label }: {
   </div>
 }
 
-export const formatArea = (sqft: number) => sqft.toLocaleString('en-US') + ' sq ft'
+export const formatArea = (sqft: number) => sqft ? sqft.toLocaleString('en-US') + ' sq ft' : 'Area unlisted'
 
 export function Summary({ plan }: {plan: Plan}) {
   return <div className="summary">
-    <span>{formatArea(plan.sqft)}</span><span>{plan.beds} bed</span><span>{plan.baths} bath</span>
+    <span>{formatArea(plan.sqft)}{plan.areas && ' saleable'}</span><span>{plan.beds} bed</span><span>{plan.baths} bath</span>
     {plan.facing && <span>{plan.facing}</span>}
   </div>
 }

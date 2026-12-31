@@ -70,10 +70,11 @@ export function answerFor(plan: Plan, faqs: FAQ[], question: string, shortlist: 
     return answer(plan.name + ' faces ' + plan.facing.toLowerCase() + '.')
   }
   if (plan.areas && /balcon|sit.out|outdoor/.test(text) && !/dimensions|width|length|wide|long/.test(text)) {
-    const spaces = plan.rooms.filter(room => /Balcony|Sit-out/.test(room.label))
-    return answer('The area schedule lists ' + plan.areas.balcony + ' sq ft outdoors. ' +
-      spaces.map(room => room.label + ' ' + room.value).join(', ') +
-      '. The printed rectangles total less than the schedule. Confirm the boundaries with the builder.')
+    const spaces = plan.rooms.filter(room => /balcony|sit[- ]?out/i.test(room.label))
+    const dimensions = spaces.map(room => room.label + ' ' + room.value).join(', ')
+    const note = plan.page ? ' The printed rectangles total less than the schedule. Confirm the boundaries with the builder.' : ''
+    return answer('The area schedule lists ' + plan.areas.balcony + ' sq ft outdoors.' +
+      (dimensions ? ' ' + dimensions + '.' : '') + note)
   }
   if (/\b(bedrooms?|beds?|baths?|bathrooms?)\b/.test(text) && /how many|count|number|bedrooms|bathrooms/.test(text)) {
     return answer(plan.name + ' has ' + plan.beds + ' bedrooms and ' + plan.baths + ' baths.')
@@ -82,7 +83,7 @@ export function answerFor(plan: Plan, faqs: FAQ[], question: string, shortlist: 
     const rooms = plan.rooms.filter(room => text.includes(room.label.toLowerCase()) ||
       (/ Room$/.test(room.label) && text.includes(room.label.replace(/ Room$/, '').toLowerCase())))
     if (rooms.length) return answer(rooms.map(room => room.label + ' measures ' + room.value + '.').join(' '))
-    if (/room|garage|closet|pantry|office|garden|patio|porch/.test(text)) return fallback
+    if (!plan.sqft || /room|garage|closet|pantry|office|garden|patio|porch/.test(text)) return fallback
     const size = plan.sqft.toLocaleString('en-US') + ' sq ft'
     return answer(plan.areas ? size + ' saleable, including ' + plan.areas.carpet.toLocaleString('en-US') +
       ' sq ft of RERA carpet area, ' + plan.areas.balcony + ' sq ft outdoors, ' +

@@ -23,7 +23,11 @@ async function start() {
   const rooms = element<HTMLSelectElement>('rooms')
   const help = element<HTMLDialogElement>('notes')
   const stairs = element('stairs')
-  let level = 0, room = 1
+  const multiple = floors.length > 1
+  element('floors').hidden = !multiple
+  element('switch-help').hidden = !multiple
+  element('furniture').hidden = !floors.some(f => f.items.length)
+  let level = 0, room = multiple ? 1 : 0
   let floor = floors[level]
   let furnished = true
   let mode: Mode = 'walk'
@@ -67,8 +71,10 @@ async function start() {
     if (view.width !== width || view.height !== height) renderer.setSize(width, height, false)
     if (mode === 'walk') {
       camera = eyeCamera(pose, aspect)
-      const [x, z, , v] = floor.stairs
-      stairs.hidden = playing || Math.abs(pose.x - x) > 4 || pose.z < z - 2 || pose.z > v + 2
+      if (floor.stairs && multiple) {
+        const [x, z, , v] = floor.stairs
+        stairs.hidden = playing || Math.abs(pose.x - x) > 4 || pose.z < z - 2 || pose.z > v + 2
+      }
       minimap(floor, pose)
     } else {
       const pad = Math.min(.87, (h - (w < 580 ? 215 : 160)) / h)
@@ -145,8 +151,9 @@ async function start() {
 
   function step(direction: number) {
     const target = room + direction
-    if (target >= floor.rooms.length) jump(1 - level, 0)
-    else if (target < 0) jump(1 - level, floors[1 - level].rooms.length - 1)
+    const next = (level + direction + floors.length) % floors.length
+    if (target >= floor.rooms.length) jump(next, 0)
+    else if (target < 0) jump(next, floors[next].rooms.length - 1)
     else jump(level, target)
   }
 
@@ -221,8 +228,8 @@ async function start() {
       let target = viewpoint(floor.rooms[room])
       if (pause > 0) pause -= elapsed
       else if (!path) {
-        if (level > 0) return stop()
-        enter(1, 0)
+        if (level + 1 === floors.length) return stop()
+        enter(level + 1, 0)
         pause = 2.4
         target = pose
       } else {

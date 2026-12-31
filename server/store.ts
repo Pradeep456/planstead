@@ -8,6 +8,7 @@ import { Database, postgresPool } from './database.ts'
 import { supabaseConfig, type StoredFile, type SupabaseFiles } from './storage.ts'
 import { sampleName } from '../shared.ts'
 import { profileFor } from './model/profiles.ts'
+import { readyLayouts } from './pdfReview.ts'
 import { configuredGemini, type Gemini } from './gemini.ts'
 import type { Account, BuilderPlan, Community, Conversation, Lead, PlanInfo, SalesCollection, Source, Widget, Workspace } from '../shared.ts'
 
@@ -247,10 +248,15 @@ export class Store extends Database {
       const requested: string[] = selected.length ? selected : JSON.parse(ids)
       return { ...lead, plans: requested.map(id => plans.find(p => p.id === id)?.name || 'Plan') }
     })
-    const reviewRows = await this.all<{id: string; active: number | boolean}>(
-      `SELECT r.target AS id, r.notes<>'{}' AS active FROM planstead.plan_reviews r
-       JOIN planstead.sources s ON s.id=r.source_id WHERE s.account_id=?`, owner)
-    const reviews = reviewRows.map(row => ({ id: row.id, approved: Boolean(row.active) }))
+    const reviewRows = await this.all<{id: string; analysis: string | null; notes: string; revision: number}>(
+      `SELECT r.target AS id, r.notes, r.revision,
+         CASE WHEN s.kind='pdf' AND s.digest<>? THEN r.analysis END AS analysis
+       FROM planstead.plan_reviews r
+       JOIN planstead.sources s ON s.id=r.source_id WHERE s.account_id=?`, sampleBrochureDigest, owner)
+    const reviews = reviewRows.map(row => ({
+      id: row.id, approved: row.notes !== '{}',
+      ready: row.analysis ? readyLayouts(JSON.parse(row.analysis), JSON.parse(row.notes), row.revision) : undefined
+    }))
     const conversations = await this.all<Conversation>(
       `WITH history AS (
          SELECT v.id,s.community_id AS "communityId",s.advisor,v.channel,v.lead_id AS "leadId",

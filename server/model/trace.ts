@@ -3,7 +3,7 @@ import type { Calibration, Floor, Rect } from './types.ts'
 
 // Four solid pixels distinguish the heavy wall strokes on these plan sheets
 // from fixture outlines, dimension text, door arcs and dashed alternatives.
-export function wallRuns(gray: Uint8Array, width: number, height: number) {
+export function wallRuns(gray: Uint8Array, width: number, height: number, minimumSpan?: number) {
   const mask = new Uint8Array(gray.length)
   for (let y = 0; y <= height - 4; y++) {
     let run = 0
@@ -41,6 +41,7 @@ export function wallRuns(gray: Uint8Array, width: number, height: number) {
     }
     prior = spans
   }
+  if (minimumSpan) return walls.filter(([x, y, u, v]) => Math.max(u - x, v - y) >= minimumSpan)
   return walls.filter(([x, y, u, v]) => (u - x) * (v - y) >= 20 &&
     // Drop isolated dots such as the door pivot in the pantry.
     (Math.max(u - x, v - y) > 6 || walls.some(([a, b, c, d]) =>

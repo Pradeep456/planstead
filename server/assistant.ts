@@ -28,10 +28,9 @@ function factsFor(data: Collection, plan: Plan, faqs: FAQ[], notes?: string) {
   if (comparison) facts.push({ text: comparison, source: 'Selected floor plans' })
   for (const other of data.plans) {
     if (other.id === plan.id) continue
-    facts.push({
-      text: other.name + ' has ' + other.beds + ' bedrooms, ' + other.baths + ' baths and ' +
-        other.sqft.toLocaleString('en-US') + ' sq ft.', source: other.name + ' · Floor plan'
-    })
+    const area = other.sqft ? ' and ' + other.sqft.toLocaleString('en-US') + ' sq ft' : ''
+    facts.push({ text: other.name + ' has ' + other.beds + ' bedrooms, ' + other.baths + ' baths' + area + '.',
+      source: other.name + ' · Floor plan' })
   }
   return facts
 }

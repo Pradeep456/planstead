@@ -5,7 +5,8 @@ export function contains([x0, y0, x1, y1]: Rect, x: number, y: number) {
 }
 
 export function walkTest(floor: Floor, furnished: boolean) {
-  const blockers = [floor.stairs, ...floor.walls]
+  const blockers = [...floor.walls]
+  if (floor.stairs) blockers.push(floor.stairs)
   for (const [kind, ...bounds] of floor.openings) {
     if (kind !== 'door') blockers.push(bounds)
   }

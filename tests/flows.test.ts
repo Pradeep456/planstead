@@ -17,7 +17,9 @@ import { SupabaseFiles } from '../server/storage.ts'
 import { stage } from '../server/files.ts'
 import { discoverLinks, projectUrl, publicAddress } from '../server/intake.ts'
 import { getSession } from '../web/chatSession.ts'
-import type { PlanReading, Workspace } from '../shared.ts'
+import { layoutKey, roomLines, type PlanReading, type Workspace } from '../shared.ts'
+import { readyLayouts } from '../server/pdfReview.ts'
+import { renderSheet } from '../server/model/pdfSheet.ts'
 
 const supabase = process.env.PLANSTEAD_SUPABASE_TESTS === '1'
 
@@ -223,6 +225,7 @@ test('sample sessions can browse tours but cannot manage communities, plans, dow
   const source = await saveSource(store, sample.account.id, current.id, { file: pdf, title: 'Earlier plan', links: [] })
   await visitor('/demo/sources/' + source.id, undefined, 403)
   await visitor('/demo/vision/' + source.id, {}, 403)
+  await visitor('/demo/vision/' + source.id + '/convert', { index: 0, revision: 1 }, 403)
   await visitor('/demo/vision/' + source.id, { scope: 'submission', revision: 1, notes: 'Test' }, 403, 'PUT')
   await visitor('/demo/designs/' + randomUUID() + '/convert', {}, 403)
   await visitor('/demo/designs/' + randomUUID() + '/floors/1', undefined, 403)
@@ -550,6 +553,132 @@ test('PDF drafts require review, exact plan assignment, approval and the source 
   await owner(review, { ...edit, notes: '', revision: approved.revision }, 200, 'PUT')
   assert.equal((await ask(key, plan)).source, null)
   assert.ok(prompts.every(text => !/Private raw|uncertainty/.test(text)))
+})
+
+// Two adjacent drawings, each with a heavy exterior, a partition and a
+// walkable opening. Render real PDF bytes through the production WASM path.
+function layoutPdf() {
+  const content = [20, 340].map(left =>
+    `5 w ${left} 50 210 200 re S ${left + 105} 50 m ${left + 105} 130 l S ` +
+    `${left + 105} 170 m ${left + 105} 250 l S\n`).join('')
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 300] /Resources << >> /Contents 4 0 R >>',
+    `<< /Length ${content.length} >>\nstream\n${content}endstream`
+  ]
+  let pdf = '%PDF-1.4\n'
+  let table = 'xref\n0 5\n0000000000 65535 f \n'
+  objects.forEach((object, i) => {
+    table += String(pdf.length).padStart(10, '0') + ' 00000 n \n'
+    pdf += `${i + 1} 0 obj\n${object}\nendobj\n`
+  })
+  return Buffer.from(pdf + table + 'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n' + pdf.length + '\n%%EOF')
+}
+
+const layouts: PlanReading = {
+  summary: 'Two variations', checks: [],
+  levels: ['West', 'East'].map(name => ({
+    name, reference: 'Page 1', layout: 'Two connected rooms.', openings: 'Central doorway',
+    rooms: [{ label: 'Living room', value: "10' x 19'6\"" }, { label: 'Bedroom', value: "10' x 19'6\"" }]
+  }))
+}
+
+test('only unique, unmodified room selections recover an earlier PDF approval', async () => {
+  const [west, east] = layouts.levels
+  const saved = roomLines(east).join('\n')
+  const ready = (submission: string) => readyLayouts(layouts, { submission }, 17)
+  assert.deepEqual(ready(saved), [{ index: 1, revision: 17, name: east.name, reference: east.reference }])
+  assert.deepEqual(ready(saved + '\n' + roomLines(west)[0]), [])
+  assert.deepEqual(ready(saved + ' internal comment'), [])
+  assert.deepEqual(readyLayouts({ ...layouts, levels: [east, east] }, { submission: saved }, 17), [])
+  await assert.rejects(renderSheet(layoutPdf(), 'Page 2'), /page reference/)
+  await assert.rejects(renderSheet(Buffer.from('%PDF-1.3\n%%EOF'), 'Page 1'), /unlocked PDF/)
+})
+
+test('a selected PDF layout creates one private preview and requires separate tour approval', async t => {
+  const { store, browser } = await fixture(t)
+  const owner = browser(), other = browser(), buyer = browser()
+  await owner('/signup', account(), 201)
+  await other('/signup', account(), 201)
+  const { id } = await owner('/communities', community, 201)
+  const path = '/communities/' + id
+  const source = await owner(path + '/sources', layoutPdf(), 201)
+  const review = '/vision/' + source.id
+  const convert = review + '/convert'
+  const [west, east] = layouts.levels
+  let selectedSize = "9' x 19'6\""
+  let traced = 0
+  store.gemini = {
+    model: 'test-reader',
+    async generate({ files, text, maxTokens }) {
+      if (files[0]?.mimeType === 'application/pdf') return layouts
+      assert.equal(files[0].mimeType, 'image/jpeg')
+      assert.equal(JSON.parse(text).name, west.name)
+      assert.doesNotMatch(text, /East/)
+      if (maxTokens === 2048) return {
+        match: true, multipleMatches: true, distinguishingRoom: 1, selectedSize,
+        alternativeSize: "8' x 19'6\"", variant: 'Type A',
+        box_2d: [150, 25, 850, 395], otherUnit_box_2d: [150, 555, 850, 930],
+        sqft: 420, schedule: { carpet: 390, external: 20, balcony: 0, common: 10 }
+      }
+      traced++
+      return {
+        widthFeet: 21, entry: [], furniture: [],
+        points: [{ room: 1, point: [250, 250] }, { room: 2, point: [250, 750] }]
+      }
+    }
+  }
+  const draft = await owner(review, {})
+  const edit = { scope: layoutKey(0), revision: draft.revision, notes: roomLines(west).join('\n') }
+  await owner(convert, { index: 0, revision: draft.revision }, 409)
+  await owner(review, { ...edit, notes: roomLines(east)[0] }, 400, 'PUT')
+  const { revision } = await owner(review, edit, 200, 'PUT')
+  const job = { index: 0, revision }
+  await buyer(convert, job, 401)
+  await other(convert, job, 404)
+  await owner(convert, { index: 1, revision }, 409)
+  await owner(convert, { ...job, revision: draft.revision }, 409)
+  await owner(convert, job, 422)
+  assert.equal(traced, 0)
+  const before: Workspace = await owner('/workspace')
+  assert.equal(before.plans.length, 0)
+  assert.deepEqual(before.reviews[0].ready, [{ ...job, name: west.name, reference: west.reference }])
+
+  selectedSize = west.rooms[0].value
+  const [first, second] = await Promise.all([owner(convert, job), owner(convert, job)])
+  assert.equal(first.id, second.id)
+  assert.equal((await owner(convert, job)).id, first.id)
+  assert.equal(traced, 1)
+  const after: Workspace = await owner('/workspace')
+  assert.deepEqual(after.reviews[0].ready, [])
+  assert.equal(after.plans.length, 1)
+  const [plan] = after.plans
+  assert.equal(plan.status, 'preview')
+  assert.equal(plan.drawingNotes, edit.notes)
+  assert.equal(plan.name, west.name)
+  assert.equal(plan.areas?.carpet, 390)
+  assert.equal(plan.beds, 1)
+  const route = '/plans/' + plan.id
+  await other(route + '/tour', undefined, 404)
+  const preview = await owner(route + '/tour')
+  assert.doesNotMatch(preview, /<script[^>]*\ssrc=|<img[^>]*src="https?:/)
+  const model: Home = JSON.parse(preview.match(/<script id="data" type="application\/json">(.*?)<\/script>/)[1])
+  assert.equal(model.floors.length, 1)
+  const [floor] = model.floors
+  assert.equal(floor.stairs, undefined)
+  assert.equal(floor.rooms.length, 2)
+  assert.equal(floor.routes.length, 1)
+  assert.ok(floor.routes[0].length > 2)
+  for (const p of floor.routes[0]) assert.ok(walkTest(floor, true)(...p))
+  for (const name of ['plan', 'doll']) assert.equal((await owner(route + '/' + name)).toString('ascii', 8, 12), 'WEBP')
+  const widget = { ids: [plan.id], origin: 'https://example.test' }
+  await owner(route + '/download', undefined, 403)
+  await owner(path + '/share', { ids: widget.ids }, 404)
+  await owner(path + '/widget', widget, 404, 'PUT')
+  await owner(route + '/review', { decision: 'approved' })
+  assert.equal(await owner(route + '/download'), preview)
+  assert.deepEqual((await owner(path + '/widget', widget, 200, 'PUT')).ids, widget.ids)
 })
 
 test('changed drawings invalidate prior reviews and a failed read is retryable', async t => {

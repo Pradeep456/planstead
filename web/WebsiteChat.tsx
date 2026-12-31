@@ -34,9 +34,9 @@ function Installation({ widget }: { widget: Widget }) {
   </section>
 }
 
-export function WebsiteChat({ community, path, widget, plans, refresh, settings, model }: {
+export function WebsiteChat({ community, path, widget, plans, refresh, settings, floorPlans, model }: {
   community: Community; path: string; widget?: Widget; plans: Plan[]
-  refresh: () => Promise<unknown>; settings: () => void; model: string | null
+  refresh: () => Promise<unknown>; settings: () => void; floorPlans: () => void; model: string | null
 }) {
   const [ids, select] = useState(widget?.ids ?? plans.slice(0, 12).map(p => p.id))
   const [origin, change] = useState(widget?.origin || '')
@@ -47,7 +47,10 @@ export function WebsiteChat({ community, path, widget, plans, refresh, settings,
     {!community.hosted ? <>
       <p>Enable personalized hosting to give buyers a chat button on your website and let them contact {community.advisor}.</p>
       <button className="btn" onClick={settings}>Hosting &amp; FAQs</button>
-    </> : <p>Approve a floor plan to include it in your website chat.</p>}
+    </> : <>
+      <p>Review and approve a 3D tour to include it in your website chat.</p>
+      <button className="btn" onClick={floorPlans}>Open floor plans</button>
+    </>}
   </div>
   return <div className="widget-setup">
     <div className="surface stack">

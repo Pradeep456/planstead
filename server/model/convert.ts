@@ -20,7 +20,7 @@ function webp(image: Buffer) {
 }
 
 function escape(text: string) {
-  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 }
 
 async function viewerAssets() {
@@ -49,11 +49,11 @@ async function viewerAssets() {
 
 let assets: ReturnType<typeof viewerAssets> | undefined
 
-async function offlineTour(home: Home, fallback: Buffer) {
+export async function offlineTour(home: Home, fallback: Buffer) {
   assets ??= viewerAssets().catch(error => { assets = undefined; throw error })
   const { template, textures, ...parts } = await assets
-  // Only local code and the reviewed profile enter the executable document.
-  // Never embed markup, scripts or labels from the submitted web page.
+  // Drawing labels are untrusted. Escape both HTML attributes and the JSON
+  // script boundary. Only the bundled viewer contributes executable code.
   const fields: Record<string, string> = {
     ...parts, name: escape(home.info.name), fallback: webp(fallback),
     data: JSON.stringify({ ...home, textures }).replaceAll('<', '\\u003c')
