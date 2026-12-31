@@ -103,25 +103,26 @@ export function drawingReply(message: string, reply: string, openingNotes?: stri
   const drawingQuestion = drawingReference.test(message) || (!!openingNotes && !previewReference.test(message))
   let aboutDrawing = drawingQuestion
   let aboutOpening = false
+  let omittedSubject = false
   const claims = reply.split(/(?<=[.!?])\s+/).flatMap(sourceClaims)
-  const checked = claims.map(clause => {
+  const supported = claims.filter(clause => {
+    const continuation = /^(?:it|its|they|their|this|that|these|those)\b/i.test(clause)
+    // A removed doorway and the one in the saved notes may be different.
+    // Keep dependent sentences with their subject, including pronoun chains.
+    if (omittedSubject && continuation) return false
     if (drawingReference.test(clause)) aboutDrawing = true
     else if (previewReference.test(clause)) aboutDrawing = false
-    else if (!/^(?:it|its|they|their|this|that|these|those)\b/i.test(clause)) aboutDrawing = drawingQuestion
+    else if (!continuation) aboutDrawing = drawingQuestion
     aboutOpening = openingReference.test(clause) || (aboutOpening && refersBack.test(clause))
-    if (!aboutDrawing || clause.endsWith('?') || !material.test(clause)) return clause
-    if (!aboutOpening && !openingReference.test(message)) return clause
-    return null
+    omittedSubject = aboutDrawing && !clause.endsWith('?') && material.test(clause) &&
+      (aboutOpening || openingReference.test(message))
+    return !omittedSubject
   })
-  if (!checked.includes(null)) return reply
+  if (supported.length === claims.length) return reply
   const evidence = openingNotes
     ? 'The saved opening notes say “' + openingNotes + '”' + (/[.!?]$/.test(openingNotes) ? '' : '.')
     : 'I can’t verify the opening material from this drawing.'
-  // Keep the citation before any sentence referring back to the drawing.
-  const corrected = checked.flatMap((clause, i) => {
-    if (clause !== null) return [standaloneClaim(clause)]
-    return checked[i - 1] === null ? [] : [evidence]
-  })
+  const corrected = [...supported.map(standaloneClaim), evidence]
   if (openingNotes) corrected.push('Please confirm the material you want in the preview.')
   return corrected.join(' ')
 }
