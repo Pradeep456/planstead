@@ -25,7 +25,7 @@ import { discoverLinks, projectUrl, publicAddress } from '../server/intake.ts'
 import { getSession } from '../web/chatSession.ts'
 import { layoutKey, roomLines, withoutSupersededDrafts, type PlanReading, type Workspace } from '../shared.ts'
 import { distinctRooms, readyLayouts, verifiedDrawing } from '../server/pdfReview.ts'
-import { drawingReply } from '../server/reviewChat.ts'
+import { discuss, drawingReply } from '../server/reviewChat.ts'
 import { cropDrawing, renderSheet } from '../server/model/pdfSheet.ts'
 import { dimensionsInFeet, distinguishesVariant } from '../server/model/dimensions.ts'
 
@@ -895,6 +895,31 @@ test('pins select the actual furnishing or opening and reject misplaced or obstr
   assert.deepEqual(changed.floors[0].items.map(item => item[0]), ['rug'])
   assert.equal(changed.floors[0].walls.length, 5)
   assert.deepEqual(home, reviewHome())
+})
+
+test('explicit divider rooms take precedence over room numbers printed on a drawing', async t => {
+  const { store } = await fixture(t, false)
+  const home = reviewHome()
+  home.floors[0].rooms.unshift(['Living', 2, 8, 6, 8])
+  store.gemini = {
+    model: 'review-test',
+    async generate() {
+      return { reply: 'Sliding glass', suggestions: [{ kind: 'glass', target: 1, other: 3, position: 0 }] }
+    }
+  }
+  const { edits } = await discuss(store, 'owner', 'plan', home, [], [], {
+    message: 'Add sliding glass between the Dining and the Sit-Out at this pin.',
+    point: { level: 0, room: 2, pin: [10, 6] }
+  }, false)
+  assert.equal(edits[0].key, '0:divider:2:3')
+  assert.match(edits[0].label, /Dining and Sit Out/)
+  assert.deepEqual(edits[0].region, [9.88, .4, 10.12, 11.6])
+  home.floors[0].rooms.push(['Sit Out', 16, 9, 12, 9])
+  const ambiguous = await discuss(store, 'owner', 'plan', home, [], [], {
+    message: 'Add sliding glass between Dining and Sit Out.'
+  }, false)
+  assert.deepEqual(ambiguous.edits, [])
+  assert.match(ambiguous.turn.reply, /Which two rooms/)
 })
 
 test('shrinking a pinned toilet reduces its rendered width and depth by 20%', () => {

@@ -4,7 +4,7 @@ import type { PlanReading, ReviewPoint, ReviewTurn } from '../shared.ts'
 import type { Attachment, Gemini } from './gemini.ts'
 import { cropDrawing, isolateDrawing, renderSheet } from './model/pdfSheet.ts'
 import { applyEdits, operations, propose, selectedLocation, type Edit, type Suggestion } from './model/revise.ts'
-import type { Home } from './model/types.ts'
+import type { Floor, Home } from './model/types.ts'
 import { bounds } from './model/walk.ts'
 import { digest, Problem, type Store } from './store.ts'
 import type { StoredFile } from './storage.ts'
@@ -32,7 +32,8 @@ Propose only these supported operations, using the numbered objects on the activ
 - remove, shrink (20 percent), turn (180 degrees) for a single furnishing. target = item number.
 - window, slider convert an existing window or slider. target = opening number.
 - glass or partition for a new straight sliding glass or solid divider with a central passage.
-  target and other are the two room numbers. position is the dividing line's coordinate on a 0..1000 scale
+  Match the two room names to the supplied rooms array. Use its numbers for target and other, never
+  identifiers printed on the drawing. position is the dividing line's coordinate on a 0..1000 scale
   across the whole floor from the left for rooms side by side, or down from the top for stacked rooms.
   Use the drawing when available. Do not propose this until the builder specifies glass or solid.
 Use 0 for every unused field. For a pinned object target=0 means the pinned object.
@@ -136,14 +137,45 @@ function directRequest(message: string): Suggestion | undefined {
   if (Object.hasOwn(choices, key)) return { kind: choices[key], target: 0, other: 0, position: 0 }
 }
 
+function isDivider({ kind }: Suggestion) {
+  return kind === 'glass' || kind === 'partition'
+}
+
+// A brochure can number rooms differently from the walkthrough. Resolve an
+// explicit "between A and B" against the active floor before validating the pin.
+function namedDividerRooms(floor: Floor, message: string) {
+  const normalize = (text: string) => text.toLowerCase().replace(/&/g, ' and ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/^the /, '')
+  const parts = message.split(/\bbetween\b/i)
+  if (parts.length !== 2) return
+  const pair = normalize(parts[1])
+  const names = floor.rooms.map(([name]) => normalize(name))
+  const matches: { target: number; other: number; length: number }[] = []
+  names.forEach((first, i) => {
+    const prefix = first + ' and '
+    if (!first || !pair.startsWith(prefix)) return
+    const rest = pair.slice(prefix.length).replace(/^the /, '') + ' '
+    names.forEach((second, j) => {
+      if (!second || !rest.startsWith(second + ' ')) return
+      matches.push({ target: i + 1, other: j + 1, length: first.length + second.length })
+    })
+  })
+  // A shorter room name can be a prefix of a numbered room.
+  const [match, next] = matches.sort((a, b) => b.length - a.length)
+  if (!match) return
+  if (match.target === match.other || match.length === next?.length) {
+    throw new Problem(422, 'Which two rooms should the divider separate? Use their full names including any room numbers.')
+  }
+  return { target: match.target, other: match.other }
+}
+
 // The model may infer a material from a line on the sheet. Require the
 // builder to choose the divider before it can appear in a batch.
 function clarification(message: string, suggestions: Suggestion[]) {
   const question = /^(?:what|which|why|where|how|does|do you|is there|are there)\b/i.test(message)
   const hold = /\b(don['’]?t|do not|leave unchanged|just asking)\b/i.test(message)
   if (hold) return 'I’ve kept the draft as it was. What would you like to check?'
-  for (const { kind } of suggestions) {
-    if (kind !== 'glass' && kind !== 'partition') continue
+  for (const { kind } of suggestions.filter(isDivider)) {
     const glass = /\b(glass|glazed|glazing)\b/i.test(message)
     const solid = /\b(solid|opaque|drywall)\b/i.test(message)
     if (question || glass === solid || glass !== (kind === 'glass')) {
@@ -212,8 +244,10 @@ Never offer another automatic revision or add to a draft. Return an empty sugges
   const draft = new Map(edits.map(edit => [edit.key, edit]))
   const added: string[] = []
   try {
+    const rooms = suggestions.filter(isDivider).length === 1 && namedDividerRooms(floor, message)
     for (const suggestion of suggestions) {
-      const edit = propose(home, point, suggestion)
+      const requested = rooms && isDivider(suggestion) ? { ...suggestion, ...rooms } : suggestion
+      const edit = propose(home, point, requested)
       draft.set(edit.key, edit)
       added.push(edit.label)
     }
