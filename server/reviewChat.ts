@@ -78,6 +78,7 @@ const previewReference = /\b(?:revision|revised|draft|preview|model|walkthrough|
 const openingReference = /\b(?:doors?|doorways?|windows?|dividers?|partitions?|openings?|sliders?|sliding|panels?|glazing)\b/i
 const refersBack = /\b(?:it|its|this|that|those|these|they|them|their|there|material|made of)\b/i
 const material = /\b(?:glass|glazed|glazing|solid|opaque|drywall|wood|wooden|timber|metal|aluminium|aluminum)\b/i
+const predicate = /\b(?:is|are|has|have|shows?|depicts?|notes?|marks?|contains?|features?|uses?|includes?|indicates?)\s+\S/i
 
 // Keep a source with its predicate, including "In the drawing, ..." and
 // "The PDF and the current preview show ...". Only a pair of independent
@@ -85,7 +86,6 @@ const material = /\b(?:glass|glazed|glazing|solid|opaque|drywall|wood|wooden|tim
 function sourceClaims(sentence: string) {
   if (sentence.endsWith('?') || !drawingReference.test(sentence) || !previewReference.test(sentence)) return [sentence]
   const clauses = sentence.split(/(?<=;)\s+|\s+(?=(?:while|whereas|but|and|yet)\b)/i)
-  const predicate = /\b(?:is|are|has|have|shows?|depicts?|notes?|marks?|contains?|features?|uses?|includes?|indicates?)\s+\S/i
   const independent = (clause: string) =>
     drawingReference.test(clause) !== previewReference.test(clause) && predicate.test(clause)
   if (clauses.length !== 2 || !clauses.every(independent)) return [sentence]
@@ -97,6 +97,15 @@ function standaloneClaim(clause: string) {
   return text.charAt(0).toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? '' : '.')
 }
 
+// "This preview" names a source. "That doorway is wider in the preview"
+// still needs the preceding sentence to identify which doorway it means.
+function continuesClaim(clause: string) {
+  if (/^(?:it|its|they|their)\b/i.test(clause)) return true
+  if (!/^(?:this|that|these|those)\b/i.test(clause)) return false
+  const subject = clause.split(predicate, 1)[0].split(openingReference, 1)[0]
+  return !drawingReference.test(subject) && !previewReference.test(subject)
+}
+
 // A pronoun can continue the previous claim ("It is glass"). A new subject
 // uses the question's context: "the original" can mean a PDF or an earlier tour.
 export function drawingReply(message: string, reply: string, openingNotes?: string) {
@@ -106,16 +115,12 @@ export function drawingReply(message: string, reply: string, openingNotes?: stri
   let omittedSubject = false
   const claims = reply.split(/(?<=[.!?])\s+/).flatMap(sourceClaims)
   const supported = claims.filter(clause => {
-    const drawing = drawingReference.test(clause)
-    const preview = previewReference.test(clause)
-    // "This preview" names a source of its own, even after a removed claim.
-    const continuation = /^(?:it|its|they|their)\b/i.test(clause) ||
-      (!drawing && !preview && /^(?:this|that|these|those)\b/i.test(clause))
+    const continuation = continuesClaim(clause)
     // A removed doorway and the one in the saved notes may be different.
     // Keep dependent sentences with their subject, including pronoun chains.
     if (omittedSubject && continuation) return false
-    if (drawing) aboutDrawing = true
-    else if (preview) aboutDrawing = false
+    if (drawingReference.test(clause)) aboutDrawing = true
+    else if (previewReference.test(clause)) aboutDrawing = false
     else if (!continuation) aboutDrawing = drawingQuestion
     aboutOpening = openingReference.test(clause) || (aboutOpening && refersBack.test(clause))
     omittedSubject = aboutDrawing && !clause.endsWith('?') && material.test(clause) &&
