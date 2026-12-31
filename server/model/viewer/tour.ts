@@ -322,13 +322,16 @@ async function start() {
   element('tour').onclick = guide
   element('furnished').onclick = () => { furnished = true; update() }
   element('shell').onclick = () => { furnished = false; update() }
+  function changeMode(next: Mode) {
+    stop()
+    mode = next
+    zoom = 1
+    update()
+  }
   for (const next of ['walk', 'doll', 'plan'] as const) {
     element(next).onclick = () => {
-      stop()
-      mode = next
-      zoom = 1
-      update()
-      notify('review:room')
+      changeMode(next)
+      notify('review:mode')
     }
   }
   element('map').onclick = () => element('plan').click()
@@ -350,6 +353,11 @@ async function start() {
     window.addEventListener('message', event => {
       if (event.source !== parent || event.origin !== host || !event.data) return
       const { type, active, point, region } = event.data
+      if (type === 'review:mode') {
+        const next = event.data.mode
+        if (next === 'walk' || next === 'doll' || next === 'plan') changeMode(next)
+        return
+      }
       if (type === 'review:clear') {
         clearMark()
         redraw()

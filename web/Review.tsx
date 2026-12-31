@@ -50,6 +50,12 @@ function Walkthrough({ base, review, focus, point, select }: {
         if (focus || point) sender.postMessage({ type: 'review:focus', ...(focus || { point }) }, '*')
         return
       }
+      const other = sender === current.current?.contentWindow ? original : current
+      // Changing cameras keeps the selected pin or highlighted edit in place.
+      if (data?.type === 'review:mode') {
+        other.current?.contentWindow?.postMessage({ type: 'review:mode', mode: data.mode }, '*')
+        return
+      }
       const next = data?.point
       if (!next || !Number.isInteger(next.level) || !Number.isInteger(next.room) ||
           !review.floors[next.level]?.rooms[next.room]) return
@@ -60,7 +66,6 @@ function Walkthrough({ base, review, focus, point, select }: {
       } else if (data.type === 'review:room') {
         const room = { level: next.level, room: next.room }
         select(room, true)
-        const other = sender === current.current?.contentWindow ? original : current
         other.current?.contentWindow?.postMessage({ type: 'review:focus', point: room, mode: data.mode }, '*')
       }
     }
