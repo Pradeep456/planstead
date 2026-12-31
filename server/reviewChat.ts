@@ -106,12 +106,16 @@ export function drawingReply(message: string, reply: string, openingNotes?: stri
   let omittedSubject = false
   const claims = reply.split(/(?<=[.!?])\s+/).flatMap(sourceClaims)
   const supported = claims.filter(clause => {
-    const continuation = /^(?:it|its|they|their|this|that|these|those)\b/i.test(clause)
+    const drawing = drawingReference.test(clause)
+    const preview = previewReference.test(clause)
+    // "This preview" names a source of its own, even after a removed claim.
+    const continuation = /^(?:it|its|they|their)\b/i.test(clause) ||
+      (!drawing && !preview && /^(?:this|that|these|those)\b/i.test(clause))
     // A removed doorway and the one in the saved notes may be different.
     // Keep dependent sentences with their subject, including pronoun chains.
     if (omittedSubject && continuation) return false
-    if (drawingReference.test(clause)) aboutDrawing = true
-    else if (previewReference.test(clause)) aboutDrawing = false
+    if (drawing) aboutDrawing = true
+    else if (preview) aboutDrawing = false
     else if (!continuation) aboutDrawing = drawingQuestion
     aboutOpening = openingReference.test(clause) || (aboutOpening && refersBack.test(clause))
     omittedSubject = aboutDrawing && !clause.endsWith('?') && material.test(clause) &&

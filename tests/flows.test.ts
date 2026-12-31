@@ -846,12 +846,19 @@ test('door comparisons keep preview details and check shared material claims aga
   assert.doesNotMatch(grounded, /glass/i)
   assert.match(grounded, /The preview shows a doorway\./)
   const entry = 'The main entry opens into the hall.'
-  const sequence = 'The preview has a doorway. The drawing shows a glass door. It opens onto the balcony. Its frame is wide. The preview also has a window.'
+  const sequence = 'The preview has a doorway. The drawing shows a glass door. It opens onto the balcony. ' +
+    'Its frame is wide. The preview also has a window.'
   const corrected = drawingReply(question, sequence, entry)
   assert.doesNotMatch(corrected, /glass|balcony|frame/i)
   assert.ok(corrected.includes(entry))
   assert.match(corrected, /The preview has a doorway\./)
   assert.match(corrected, /The preview also has a window\./)
+  for (const observation of ['This preview shows a solid partition.', 'That revised tour has a glass slider.']) {
+    const comparison = drawingReply(question, 'The drawing shows a wooden door. ' + observation, entry)
+    assert.ok(comparison.includes(observation), comparison)
+    assert.doesNotMatch(comparison, /wooden/i)
+    assert.ok(comparison.includes(entry))
+  }
 })
 
 function reviewHome(): Home {
