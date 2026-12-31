@@ -611,6 +611,7 @@ test('fractional inches disambiguate variants without splitting an axis', () => 
     assert.ok(!distinguishesVariant(size, size, '10′5.5″ × 12′'))
   }
   assert.deepEqual(dimensionsInFeet('6′ 1/2″/4′3″ × 21′5″'), [[6 + .5 / 12, 4.25], [21 + 5 / 12]])
+  assert.ok(distinguishesVariant('6′ 1 ⁄ 2 × 12′', '6′ 1/2″ × 12′', '6′ 3 ⁄ 4 × 12′'))
   assert.equal(dimensionsInFeet('10′ 5 1/0″ × 12′'), undefined)
 })
 
