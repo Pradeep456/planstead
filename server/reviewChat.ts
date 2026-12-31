@@ -148,25 +148,25 @@ function namedDividerRooms(floor: Floor, message: string) {
     .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/^the /, '')
   const parts = message.split(/\bbetween\b/i)
   if (parts.length !== 2) return
-  const pair = normalize(parts[1])
+  // Only override a suggestion for two full names. The drawing's "Bedroom 2"
+  // might be called "Guest" in the model even if it also has a "Bedroom".
+  const phrase = parts[1].split(/[,;.!?]|\s+at (?:this|the|my) pin\b/i, 1)[0]
+  const pair = normalize(phrase)
   const names = floor.rooms.map(([name]) => normalize(name))
-  const matches: { target: number; other: number; length: number }[] = []
+  const matches: { target: number; other: number }[] = []
   names.forEach((first, i) => {
     const prefix = first + ' and '
     if (!first || !pair.startsWith(prefix)) return
-    const rest = pair.slice(prefix.length).replace(/^the /, '') + ' '
+    const rest = pair.slice(prefix.length).replace(/^the /, '')
     names.forEach((second, j) => {
-      if (!second || !rest.startsWith(second + ' ')) return
-      matches.push({ target: i + 1, other: j + 1, length: first.length + second.length })
+      if (second && rest === second) matches.push({ target: i + 1, other: j + 1 })
     })
   })
-  // A shorter room name can be a prefix of a numbered room.
-  const [match, next] = matches.sort((a, b) => b.length - a.length)
-  if (!match) return
-  if (match.target === match.other || match.length === next?.length) {
+  const [match] = matches
+  if (match && (match.target === match.other || matches.length > 1)) {
     throw new Problem(422, 'Which two rooms should the divider separate? Use their full names including any room numbers.')
   }
-  return { target: match.target, other: match.other }
+  return match
 }
 
 // The model may infer a material from a line on the sheet. Require the

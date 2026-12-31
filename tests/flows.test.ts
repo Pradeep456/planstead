@@ -920,6 +920,18 @@ test('explicit divider rooms take precedence over room numbers printed on a draw
   }, false)
   assert.deepEqual(ambiguous.edits, [])
   assert.match(ambiguous.turn.reply, /Which two rooms/)
+
+  // The brochure calls the guest room Bedroom 2. A distinct room named
+  // Bedroom must not override an otherwise correct suggestion for Guest.
+  home.floors[0].rooms[2][0] = 'Guest'
+  home.floors[0].rooms[3][0] = 'Bedroom'
+  for (const name of ['Bedroom 2', 'Bedroom (2)', 'Bedroom East']) {
+    const result = await discuss(store, 'owner', 'plan', home, [], [], {
+      message: 'Add sliding glass between Living and ' + name + '.',
+      point: { level: 0, room: 0, pin: [10, 6] }
+    }, false)
+    assert.equal(result.edits[0]?.key, '0:divider:1:3', name)
+  }
 })
 
 test('shrinking a pinned toilet reduces its rendered width and depth by 20%', () => {
