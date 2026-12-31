@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ArrowUpRight, Box, Check, FileSearch, LoaderCircle, ScanLine } from 'lucide-react'
-import { drawingPrefix, layoutKey, roomLines, type BuilderPlan, type Design, type ReadyLayout,
+import { drawingPrefix, layoutKey, modelNotes, roomLines, type BuilderPlan, type Design, type ReadyLayout,
   type Review, type Source, type Workspace } from '../shared.ts'
 import { api, useAction } from './api'
 import { Alert, Modal } from './ui'
@@ -29,11 +29,15 @@ function ReviewEditor({ path, source, design, workspace, convert, prepare, refre
   const [assignment, select] = useState('submission')
   const scope = automatic ? floor.planId || layoutKey(level) : assignment
   const newLayout = automatic && !floor.planId
+  const modeled = plans.find(plan => plan.id === floor.planId)
   const sheet = level + 1
   const [zoom, enlarge] = useState(false)
-  const [drafts, edit] = useState(review.notes)
+  const [drafts, edit] = useState<Record<string, string>>({})
   const rooms = roomLines(floor)
-  const notes = drafts[scope] ?? (newLayout ? rooms.join('\n') : '')
+  const approved = review.notes[scope]
+  const { sizes, extra } = modeled ? modelNotes(floor, approved ?? '') : { sizes: '', extra: approved }
+  const notes = drafts[scope] ?? extra ?? (newLayout ? rooms.join('\n') : '')
+  const maxLength = Math.max(0, 8000 - (sizes ? sizes.length + 1 : 0))
   const assigned = design || scope !== 'submission'
   const action = useAction()
   const [saved, setSaved] = useState('')
@@ -55,12 +59,12 @@ function ReviewEditor({ path, source, design, workspace, convert, prepare, refre
     void action.run(async () => {
       if (newLayout && text && text === review.notes[scope]) return prepareLayout(review.revision)
       const result = await api<Review>(path + '/vision/' + review.id, {
-        notes: text, scope, revision: review.revision
+        notes: [sizes, text.trim()].filter(Boolean).join('\n'), scope, revision: review.revision
       }, 'PUT')
       setReview(result)
-      update(result.notes[scope] ?? '')
+      update(text.trim())
       if (newLayout && text) return prepareLayout(result.revision)
-      setSaved(text ? 'Notes approved.' : 'Approval removed.')
+      setSaved(text ? 'Notes approved.' : modeled ? 'Additional notes removed.' : 'Approval removed.')
       await refresh()
       if (startTour && convert) {
         await convert()
@@ -102,9 +106,13 @@ function ReviewEditor({ path, source, design, workspace, convert, prepare, refre
           </select>
         </label>
         <div>
-          {floor.rooms.map((room, i) => <div className="read-room" key={i}>
+          {modeled && <strong>Measurements in this tour</strong>}
+          {(modeled?.rooms ?? floor.rooms).map((room, i) => <div className="read-room" key={i}>
             <span>{room.label}</span><span>{room.value || 'Check size'}</span>
           </div>)}
+          {modeled && <p>{modeled.status === 'preview' ?
+            'To correct a measurement, open the tour in Floor plans and choose Review → Request changes.' :
+            'For revised measurements, submit a corrected PDF.'}</p>}
           <p>{floor.layout}</p>
           <p><strong>Possible openings</strong> {floor.openings}</p>
         </div>
@@ -122,32 +130,32 @@ function ReviewEditor({ path, source, design, workspace, convert, prepare, refre
           </select>
         </label>}
         <div>
-          <h3>Builder notes</h3>
+          <h3>{modeled ? 'Additional builder notes' : 'Builder notes'}</h3>
           {newLayout && <p>Approve just <strong>{floor.name} · {floor.reference}</strong> to start a single-floor 3D preview.
             Check room sizes and units against the PDF first.</p>}
           <p>{assigned ? 'Chat can use these notes once the tour is approved in this community.' :
             'The modeling team can use these notes to prepare a preview.'} Check each line and remove uncertain details.</p>
           <div className="row">
-            <button className="link-btn" disabled={action.busy} onClick={() => include(rooms)}>+ Rooms on this floor</button>
+            {!modeled && <button className="link-btn" disabled={action.busy} onClick={() => include(rooms)}>+ Rooms on this floor</button>}
             <button className="link-btn" disabled={action.busy || !floor.layout}
               onClick={() => include([drawingPrefix(floor) + floor.layout])}>+ Layout</button>
           </div>
-          <textarea rows={5} value={notes} aria-label="Builder notes" maxLength={8000} disabled={action.busy}
+          <textarea rows={5} value={notes} aria-label="Builder notes" maxLength={maxLength} disabled={action.busy}
             placeholder="Add verified details here, one per line." onChange={e => update(e.target.value)}/>
-          {notes.length > 8000 && <Alert message="Shorten these notes to 8,000 characters."/>}
+          {notes.length > maxLength && <Alert message="Keep measurements and notes under 8,000 characters."/>}
         </div>
         <Alert message={action.error}/>
         {saved && <p className="notice" role="status">{saved}</p>}
         <div className="row">
           <button className={'btn' + (convert ? ' outline' : '')} onClick={() => save(notes)}
-            disabled={action.busy || !notes.trim() || notes.length > 8000}>
+            disabled={action.busy || !notes.trim() || notes.length > maxLength}>
             {newLayout ? <><Box/>{notes === review.notes[scope] ? 'Prepare 3D preview' : 'Approve layout & prepare 3D'}</> :
               <><Check/>Approve notes</>}
           </button>
           {convert && <button className="btn" onClick={() => save(notes, true)}
             disabled={action.busy || !notes.trim() || notes.length > 8000}><Box/>Approve &amp; convert to 3D</button>}
-          {review.notes[scope] && <button className="link-btn" disabled={action.busy}
-            onClick={() => save('')}>Remove approval</button>}
+          {extra && <button className="link-btn" disabled={action.busy}
+            onClick={() => save('')}>{modeled ? 'Remove additional notes' : 'Remove approval'}</button>}
         </div>
         {design && <small>{design.convertible ?
           'The tour uses calibrated wall positions. Approved notes accompany the model review.' :

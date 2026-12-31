@@ -1,6 +1,6 @@
 import type { Router } from 'express'
 import { z } from 'zod'
-import { drawingPrefix, layoutKey, type PlanReading, type Review } from '../shared.ts'
+import { drawingPrefix, layoutKey, modelNotes, type PlanReading, type Review } from '../shared.ts'
 import { distinctRooms, pdfNotes, verifiedDrawing } from './pdfReview.ts'
 import { pdfPreview } from './model/pdf.ts'
 import { savePreview } from './files.ts'
@@ -193,6 +193,11 @@ export function visionRoutes(router: Router, store: Store) {
       throw new Problem(400, 'Keep only notes for the selected layout.')
     }
     if (current.revision !== revision) throw new Problem(409, 'This review changed. Reopen it before saving.')
+    const modeled = current.analysis.levels[index]
+    if (modeled?.planId === scope &&
+      modelNotes(modeled, notes).sizes !== modelNotes(modeled, current.notes[scope] ?? '').sizes) {
+      throw new Problem(409, 'These sizes are part of the 3D model. Request changes in tour review or submit a corrected PDF.')
+    }
     if (notes) current.notes[scope] = notes
     else delete current.notes[scope]
     const updated = await store.run(`UPDATE planstead.plan_reviews SET notes=?,revision=revision+1 WHERE target=? AND revision=?`,

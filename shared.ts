@@ -44,6 +44,19 @@ export function roomLines(drawing: Drawing) {
     (room.value ? ' measures ' + room.value : '') + '.')
 }
 
+// These measurements are embedded in the offline tour and its floor plan.
+// Supplementary builder notes can be changed independently of that model.
+export function modelNotes(drawing: Drawing, notes: string) {
+  const sizes: string[] = []
+  const extra: string[] = []
+  const prefix = drawingPrefix(drawing)
+  for (const line of notes.split(/\r?\n/)) {
+    if (drawing.rooms.some(room => line.startsWith(prefix + room.label + ' measures '))) sizes.push(line)
+    else extra.push(line)
+  }
+  return { sizes: sizes.join('\n'), extra: extra.join('\n').trim() }
+}
+
 export type ReadyLayout = { name: string; reference: string; index: number; revision: number }
 export type ReviewStatus = { id: string; approved: boolean; ready?: ReadyLayout[] }
 export type PlanInfo = {
