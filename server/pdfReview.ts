@@ -21,15 +21,39 @@ export function readyLayouts(analysis: PlanReading, notes: Review['notes'], revi
     !planId && approved[layoutKey(index)] ? [{ name, reference, index, revision }] : [])
 }
 
+// A schedule may list several rooms simply as "Bedroom". The viewer,
+// comparison table and notes all use the label to look up dimensions.
+export function distinctRooms(rooms: Drawing['rooms']) {
+  const labels = new Set(rooms.map(room => room.label))
+  const counts = new Map<string, number>()
+  return rooms.map(room => {
+    if (rooms.filter(r => r.label === room.label).length === 1) return room
+    let number = counts.get(room.label) || 0
+    let label: string
+    do {
+      label = room.label + ' (' + ++number + ')'
+    } while (labels.has(label))
+    counts.set(room.label, number)
+    return { ...room, label }
+  })
+}
+
 // Only the room rows the builder kept can supply dimensions. Free-form
 // modeling instructions and removed measurements must stay out of buyer facts.
 export function verifiedDrawing(drawing: Drawing, notes: string): Drawing {
   const lines = notes.split(/\r?\n/)
-  const rooms = drawing.rooms.map(({ label }) => {
+  // Older reviews can have identical labels. Match surviving original rows
+  // first, then consume each edited row once, in drawing order.
+  const original = roomLines(drawing).map(line => {
+    const index = lines.indexOf(line)
+    if (index >= 0) return lines.splice(index, 1)[0]
+  })
+  const rooms = drawing.rooms.map(({ label }, i) => {
     const prefix = drawingPrefix(drawing) + label + ' measures '
-    const line = lines.find(line => line.startsWith(prefix))
+    const index = lines.findIndex(line => line.startsWith(prefix))
+    const line = original[i] ?? (index >= 0 ? lines.splice(index, 1)[0] : undefined)
     const value = line?.slice(prefix.length).trim().replace(/\.$/, '') || ''
     return { label, value: value.length <= 120 ? value : '' }
   })
-  return { ...drawing, rooms }
+  return { ...drawing, rooms: distinctRooms(rooms) }
 }

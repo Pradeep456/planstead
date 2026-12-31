@@ -1,7 +1,7 @@
 import type { Router } from 'express'
 import { z } from 'zod'
 import { drawingPrefix, layoutKey, type PlanReading, type Review } from '../shared.ts'
-import { pdfNotes, verifiedDrawing } from './pdfReview.ts'
+import { distinctRooms, pdfNotes, verifiedDrawing } from './pdfReview.ts'
 import { pdfPreview } from './model/pdf.ts'
 import { savePreview } from './files.ts'
 import { signedInBuilder } from './auth.ts'
@@ -72,6 +72,9 @@ export async function readSheets(store: Store, files: Attachment[]): Promise<Pla
   if (files.length === 2 && (result.data.levels.length !== 2 ||
     result.data.levels.some((level, i) => !level.rooms.length || level.reference !== 'Drawing ' + (i + 1)))) {
     throw new Problem(422, 'Gemini could not match each floor to its drawing. Please retry the review.')
+  }
+  if (files[0].mimeType === 'application/pdf') {
+    for (const level of result.data.levels) level.rooms = distinctRooms(level.rooms)
   }
   return result.data
 }

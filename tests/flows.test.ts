@@ -18,7 +18,7 @@ import { stage } from '../server/files.ts'
 import { discoverLinks, projectUrl, publicAddress } from '../server/intake.ts'
 import { getSession } from '../web/chatSession.ts'
 import { layoutKey, roomLines, type PlanReading, type Workspace } from '../shared.ts'
-import { readyLayouts } from '../server/pdfReview.ts'
+import { distinctRooms, readyLayouts, verifiedDrawing } from '../server/pdfReview.ts'
 import { renderSheet } from '../server/model/pdfSheet.ts'
 import { dimensionsInFeet, distinguishesVariant } from '../server/model/dimensions.ts'
 
@@ -606,6 +606,20 @@ test('same-title variants require a distinct measurement after normalizing units
   assert.ok(!distinguishesVariant(size, size, 'unknown 10'))
   assert.ok(!distinguishesVariant(size, '10 by 14 ft', size))
   assert.ok(distinguishesVariant('6′6″/4′3″ × 21′5″', '6.5/4.25 by 21 ft 5 in', '6.5/4.25 by 18 ft 5 in'))
+})
+
+test('repeated room names keep their own measurements, even if one row was removed', () => {
+  const drawing = { ...layouts.levels[0], rooms: [
+    { label: 'Bedroom', value: '10 by 12 ft' }, { label: 'Bedroom', value: '11 by 14 ft' }
+  ] }
+  const [one, two] = roomLines(drawing)
+  const rooms = distinctRooms(drawing.rooms)
+  assert.deepEqual(rooms.map(r => r.label), ['Bedroom (1)', 'Bedroom (2)'])
+  assert.deepEqual(verifiedDrawing(drawing, [one, two].join('\n')).rooms, rooms)
+  assert.deepEqual(verifiedDrawing(drawing, two).rooms.map(r => r.value), ['', '11 by 14 ft'])
+  const numbered = { ...drawing, rooms }
+  const corrected = roomLines(numbered)[1].replace('14 ft', '15 ft')
+  assert.deepEqual(verifiedDrawing(numbered, corrected).rooms.map(r => r.value), ['', '11 by 15 ft'])
 })
 
 test('only unique, unmodified room selections recover an earlier PDF approval', async () => {
