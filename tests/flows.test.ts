@@ -772,7 +772,12 @@ test('a selected PDF layout creates one private preview and requires separate to
   const image = await renderSheet(layoutPdf(), west.reference)
   const crop = await cropDrawing(image, [150, 25, 850, 395])
   const expected = await sharp(crop).resize({ width: 1100, withoutEnlargement: true }).jpeg().toBuffer()
-  const comparison = 'The drawing notes a central doorway. The preview shows a sliding glass door.'
+  const comparisons = new Map([
+    ['Compare the door in the PDF and the preview.', 'The drawing notes a central doorway. The preview shows a sliding glass door.'],
+    ['Does the door in the PDF match the preview?', 'The PDF notes a central doorway and the preview shows a sliding glass door.'],
+    ['How does the preview door differ from the PDF?', 'The preview shows a sliding glass door but the drawing only marks a central doorway.'],
+    ['Compare the door materials in the PDF and model.', 'The drawing notes a doorway. The preview shows a slider. It is glass.']
+  ])
   store.gemini = {
     model: 'review-test',
     async generate({ text, files }) {
@@ -781,7 +786,7 @@ test('a selected PDF layout creates one private preview and requires separate to
       assert.doesNotMatch(text, /East/)
       const { openingNotes, message } = JSON.parse(text)
       assert.equal(openingNotes, west.openings)
-      if (message.startsWith('Compare')) return { reply: comparison, suggestions: [] }
+      if (comparisons.has(message)) return { reply: comparisons.get(message), suggestions: [] }
       if (message === 'What is it made of?') return { reply: 'It is glass.', suggestions: [] }
       if (message === 'What is in the center of the drawing?') {
         return { reply: 'The drawing shows a doorway. It is glass.', suggestions: [] }
@@ -807,11 +812,13 @@ test('a selected PDF layout creates one private preview and requires separate to
   assert.match(center.turns.at(-1).reply, /The drawing shows a doorway\./)
   assert.doesNotMatch(center.turns.at(-1).reply, /glass/i)
   assert.ok(center.turns.at(-1).reply.includes(west.openings))
-  const compared = await owner(route + '/revision/ask', {
-    version: center.version, message: 'Compare the door in the PDF and the preview.'
-  })
-  assert.equal(compared.turns.at(-1).reply, comparison)
-  await owner(route + '/review', { decision: 'approved', version: compared.version })
+  let version = center.version
+  for (const [message, reply] of comparisons) {
+    const compared = await owner(route + '/revision/ask', { version, message })
+    assert.equal(compared.turns.at(-1).reply, reply)
+    version = compared.version
+  }
+  await owner(route + '/review', { decision: 'approved', version })
   const approved = await owner(review, {})
   await owner(review, { ...modeled, revision: approved.revision, notes: roomLines(west)[0] }, 409, 'PUT')
   assert.equal(await owner(route + '/download'), preview)

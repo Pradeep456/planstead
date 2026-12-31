@@ -78,18 +78,23 @@ const openingReference = /\b(?:doors?|doorways?|windows?|dividers?|partitions?|o
 const refersBack = /\b(?:it|its|this|that|those|these|they|them|their|there|material|made of)\b/i
 const material = /\b(?:glass|glazed|glazing|solid|opaque|drywall|wood|wooden|timber|metal|aluminium|aluminum)\b/i
 
-// Check each claim independently. A comparison can mention a material in the
-// preview even when the drawing says nothing about it.
+// Split mixed-source comparisons without breaking a question or a compound
+// description such as "a glass and metal door" into separate claims.
+function sourceClaims(sentence: string) {
+  if (sentence.endsWith('?') || !drawingReference.test(sentence) || !previewReference.test(sentence)) return [sentence]
+  return sentence.split(/(?<=[,;])\s+|\s+(?=(?:while|whereas|but|and|yet)\b)/i)
+}
+
+// Keep the last explicit source and opening for follow-on claims such as "It is glass."
 function drawingReply(message: string, reply: string, openingNotes?: string) {
-  const aboutDrawing = drawingReference.test(message) || (openingNotes && !previewReference.test(message))
+  let aboutDrawing = drawingReference.test(message) || (!!openingNotes && !previewReference.test(message))
   let aboutOpening = false
-  const boundaries = /(?<=[.!?])\s+|(?<=,)\s+(?=(?:while|whereas|but)\b)/i
-  return reply.split(boundaries).map(sentence => {
-    // The opening and its alleged material can be in consecutive sentences.
-    aboutOpening = openingReference.test(sentence) || (aboutOpening && refersBack.test(sentence))
-    if (sentence.endsWith('?') || !material.test(sentence)) return sentence
-    if (!aboutOpening && !openingReference.test(message)) return sentence
-    if (!drawingReference.test(sentence) && (previewReference.test(sentence) || !aboutDrawing)) return sentence
+  return reply.split(/(?<=[.!?])\s+/).flatMap(sourceClaims).map(clause => {
+    if (drawingReference.test(clause)) aboutDrawing = true
+    else if (previewReference.test(clause)) aboutDrawing = false
+    aboutOpening = openingReference.test(clause) || (aboutOpening && refersBack.test(clause))
+    if (!aboutDrawing || clause.endsWith('?') || !material.test(clause)) return clause
+    if (!aboutOpening && !openingReference.test(message)) return clause
     if (!openingNotes) return 'I can’t verify the opening material from this drawing.'
     return 'The saved opening notes say “' + openingNotes + '” Please confirm the material you want in the preview.'
   }).join(' ')
