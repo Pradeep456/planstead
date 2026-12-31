@@ -783,6 +783,9 @@ test('a selected PDF layout creates one private preview and requires separate to
       assert.equal(openingNotes, west.openings)
       if (message.startsWith('Compare')) return { reply: comparison, suggestions: [] }
       if (message === 'What is it made of?') return { reply: 'It is glass.', suggestions: [] }
+      if (message === 'What is in the center of the drawing?') {
+        return { reply: 'The drawing shows a doorway. It is glass.', suggestions: [] }
+      }
       return { reply: 'The drawing shows sliding glass doors at this opening.', suggestions: [] }
     }
   }
@@ -798,8 +801,14 @@ test('a selected PDF layout creates one private preview and requires separate to
   assert.equal(followUp.turns.at(-1).reference, west.reference)
   assert.ok(followUp.turns.at(-1).reply.includes(west.openings))
   assert.doesNotMatch(followUp.turns.at(-1).reply, /glass/i)
+  const center = await owner(route + '/revision/ask', {
+    version: followUp.version, message: 'What is in the center of the drawing?'
+  })
+  assert.match(center.turns.at(-1).reply, /The drawing shows a doorway\./)
+  assert.doesNotMatch(center.turns.at(-1).reply, /glass/i)
+  assert.ok(center.turns.at(-1).reply.includes(west.openings))
   const compared = await owner(route + '/revision/ask', {
-    version: followUp.version, message: 'Compare the door in the PDF and the preview.'
+    version: center.version, message: 'Compare the door in the PDF and the preview.'
   })
   assert.equal(compared.turns.at(-1).reply, comparison)
   await owner(route + '/review', { decision: 'approved', version: compared.version })

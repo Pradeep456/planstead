@@ -75,16 +75,20 @@ async function referenceImage(store: Store, owner: string, plan: string, home: H
 const drawingReference = /\b(?:drawings?|brochure|plans?|pdf|page|sheet|blueprint)\b/i
 const previewReference = /\b(?:revision|revised|draft|preview|model|walkthrough|tour|3d)\b/i
 const openingReference = /\b(?:doors?|doorways?|windows?|dividers?|partitions?|openings?|sliders?|sliding|panels?|glazing)\b/i
+const refersBack = /\b(?:it|its|this|that|those|these|they|them|their|there|material|made of)\b/i
 const material = /\b(?:glass|glazed|glazing|solid|opaque|drywall|wood|wooden|timber|metal|aluminium|aluminum)\b/i
 
 // Check each claim independently. A comparison can mention a material in the
 // preview even when the drawing says nothing about it.
 function drawingReply(message: string, reply: string, openingNotes?: string) {
   const aboutDrawing = drawingReference.test(message) || (openingNotes && !previewReference.test(message))
+  let aboutOpening = false
   const boundaries = /(?<=[.!?])\s+|(?<=,)\s+(?=(?:while|whereas|but)\b)/i
   return reply.split(boundaries).map(sentence => {
+    // The opening and its alleged material can be in consecutive sentences.
+    aboutOpening = openingReference.test(sentence) || (aboutOpening && refersBack.test(sentence))
     if (sentence.endsWith('?') || !material.test(sentence)) return sentence
-    if (!openingReference.test(sentence) && !openingReference.test(message)) return sentence
+    if (!aboutOpening && !openingReference.test(message)) return sentence
     if (!drawingReference.test(sentence) && (previewReference.test(sentence) || !aboutDrawing)) return sentence
     if (!openingNotes) return 'I can’t verify the opening material from this drawing.'
     return 'The saved opening notes say “' + openingNotes + '” Please confirm the material you want in the preview.'
@@ -134,8 +138,7 @@ export async function discuss(store: Store, owner: string, plan: string, home: H
     // A short follow-up can refer to the last cited opening without naming it
     // again. Revalidate the plan and crop, even when carrying the topic over.
     const previous = turns.at(-1)
-    const continuation = previous?.reference && (!point || previous.location === location) &&
-      /\b(?:it|its|this|that|those|these|they|them|there|material|made of)\b/i.test(message)
+    const continuation = previous?.reference && (!point || previous.location === location) && refersBack.test(message)
     if (continuation || drawingReference.test(message) || /wall|divid|separat|open|connect|partition|boundary|glass|sliding|slider|door|window|sit.?out/i.test(message)) {
       try {
         const image = await referenceImage(store, owner, plan, home, store.gemini)
