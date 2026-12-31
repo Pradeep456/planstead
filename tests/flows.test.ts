@@ -14,6 +14,8 @@ import { saveSource } from '../server/builder.ts'
 import { drawingUrls, listings } from '../server/catalog.ts'
 import { walkTest } from '../server/model/walk.ts'
 import { withRoutes } from '../server/model/guide.ts'
+import { offlineTour } from '../server/model/archive.ts'
+import { entranceView } from '../server/model/viewer/camera.ts'
 import { applyEdits, propose, rebuild } from '../server/model/revise.ts'
 import { furnish } from '../server/model/viewer/furniture.ts'
 import { Shapes } from '../server/model/viewer/materials.ts'
@@ -579,7 +581,8 @@ test('PDF drafts require review, exact plan assignment, approval and the source 
 // walkable opening. Render real PDF bytes through the production WASM path.
 function layoutPdf() {
   const content = [20, 340].map(left =>
-    `5 w ${left} 50 210 200 re S ${left + 105} 50 m ${left + 105} 130 l S ` +
+    `5 w ${left} 130 m ${left} 50 l ${left + 210} 50 l ${left + 210} 250 l ${left} 250 l ${left} 170 l S ` +
+    `${left + 105} 50 m ${left + 105} 130 l S ` +
     `${left + 105} 170 m ${left + 105} 250 l S\n`).join('')
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
@@ -707,7 +710,7 @@ test('a selected PDF layout creates one private preview and requires separate to
       }
       traced++
       return {
-        widthFeet: 21, courtyard, entry: [], furniture: [],
+        widthFeet: 21, courtyard, entry: [500, 23], furniture: [],
         points: [{ room: 1, point: [250, 250] }, { room: 2, point: [250, 750] }]
       }
     }
@@ -760,6 +763,8 @@ test('a selected PDF layout creates one private preview and requires separate to
   assert.equal(model.floors.length, 1)
   const [floor] = model.floors
   assert.equal(floor.stairs, undefined)
+  assert.deepEqual(floor.entrance?.inward, [1, 0])
+  assert.equal(floor.openings.filter(o => o[0] === 'entry').length, 1)
   assert.equal(floor.rooms.length, 2)
   assert.equal(floor.routes.length, 1)
   assert.ok(floor.routes[0].length > 2)
@@ -951,6 +956,83 @@ function reviewHome(): Home {
     })]
   }
 }
+
+test('all four exterior edges face inward and open only for a clear crossing to the first room', () => {
+  const [base] = reviewHome().floors
+  base.items = []
+  base.walls = []
+  for (const [x, z, u, v, dx, dz] of [
+    [-.16, 4, .16, 8, 1, 0], [19.84, 4, 20.16, 8, -1, 0],
+    [8, -.16, 12, .16, 0, 1], [8, 11.84, 12, 12.16, 0, -1]
+  ]) {
+    const floor = withRoutes({ ...base, openings: [['entry', x, z, u, v]] })
+    const entrance = floor.entrance!
+    assert.deepEqual(entrance.inward, [dx, dz])
+    const [center, landing] = entrance.path
+    const start = entranceView(entrance, 0)
+    assert.equal(start.angle, 0)
+    assert.ok((center[0] - start.pose.x) * dx + (center[1] - start.pose.z) * dz > 0)
+    assert.ok(Math.abs(-Math.sin(start.pose.yaw) - dx) < 1e-6)
+    assert.ok(Math.abs(-Math.cos(start.pose.yaw) - dz) < 1e-6)
+    const open = walkTest(floor, true, floor.openings[entrance.opening])
+    assert.ok(!open(start.pose.x, start.pose.z))
+    assert.ok(!walkTest(floor, true)(...center))
+    assert.ok(open(...center))
+    for (let i = 0; i <= 100; i++) {
+      const { pose, angle } = entranceView(entrance, i / 100)
+      const inside = (pose.x - center[0]) * dx + (pose.z - center[1]) * dz >= 0
+      if (inside) {
+        assert.equal(angle, Math.PI / 2)
+        assert.ok(open(pose.x, pose.z))
+      }
+    }
+    const end = entranceView(entrance, 1).pose
+    assert.deepEqual([end.x, end.z], landing)
+    assert.ok(walkTest(floor, true)(...landing))
+    assert.deepEqual(entrance.path.at(-1), floor.rooms[0].slice(1, 3))
+    assert.deepEqual(floor.routes, base.routes)
+  }
+  assert.equal(withRoutes(base).entrance, undefined)
+  base.openings = [['entry', 9.84, 1, 10.16, 4]]
+  assert.equal(withRoutes(base).entrance, undefined)
+  base.openings = [['entry', -.16, 4, .16, 8]]
+  base.items = [['chair', .2, 5, 2, 7]]
+  assert.equal(withRoutes(base).entrance, undefined)
+})
+
+test('an older generated tour gains the same entrance in review, buyer links and offline downloads', async t => {
+  const { browser, store } = await fixture(t)
+  const owner = browser()
+  const builder = await owner('/signup', account(), 201)
+  const site = await owner('/communities', community, 201)
+  const source = await saveSource(store, builder.id, site.id, { file: null, links: [], title: 'Old drawing' })
+  const home = reviewHome()
+  const [floor] = home.floors
+  floor.openings.push(['entry', 19.6, 4, 20, 8])
+  floor.openings[0] = ['window', 19.6, 9, 20, 11]
+  const { files } = await rebuild(home, [])
+  // The old model has a door but no entrance route or camera information.
+  files.compressed = await offlineTour(home, files.plan)
+  const id = await savePreview(store, files, async write =>
+    store.insertPlan(builder.id, site.id, source.id, await write(), home.info))
+  const path = '/plans/' + id
+  const asset = (await store.plan(builder.id, id)).asset
+  const review = await owner(path + '/revision')
+  const parseHome = (html: string): Home => JSON.parse(html.match(/<script id="data" type="application\/json">(.*?)<\/script>/)![1])
+  const original = await owner(path + '/tour')
+  const preview = parseHome(original)
+  const entrance = preview.floors[0].entrance
+  assert.deepEqual(entrance?.inward, [-1, 0])
+  const frame = await owner(path + '/revision/assets/' + review.current + '/tour')
+  assert.deepEqual(parseHome(frame).floors[0].entrance, entrance)
+  assert.deepEqual((await rebuild(preview, [])).revised.floors[0].entrance, entrance)
+  await owner(path + '/download', undefined, 403)
+  await owner(path + '/review', { decision: 'approved', version: review.version })
+  const share = await owner('/communities/' + site.id + '/share', { ids: [id] }, 201)
+  assert.equal(await browser()('/s/' + share.token + path + '/tour'), original)
+  assert.equal(await owner(path + '/download'), original)
+  assert.equal((await store.plan(builder.id, id)).asset, asset)
+})
 
 async function privatePreview(t: TestContext) {
   const { browser, store } = await fixture(t)
@@ -1397,6 +1479,8 @@ test('Aspen Ridge live import, concurrent conversion, review and approved downlo
     assert.doesNotMatch(preview, /<script[^>]*\ssrc=|<img[^>]*src="https?:/)
     const model: Home = JSON.parse(preview.match(/<script id="data" type="application\/json">(.*?)<\/script>/)[1])
     assert.equal(model.info.name, 'Newberry')
+    assert.deepEqual(model.floors[0].entrance?.inward, [0, -1])
+    assert.equal(model.floors[1].entrance, undefined)
     assert.deepEqual(model.floors.map(f => f.rooms.length), [8, 8])
     for (const floor of model.floors) {
       assert.equal(floor.routes.length, floor.rooms.length - 1)

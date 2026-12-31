@@ -6,6 +6,8 @@ import { pipeline } from 'node:stream/promises'
 import { Readable } from 'node:stream'
 import type { Request, Response } from 'express'
 import { z } from 'zod'
+import type { PlanInfo } from '../shared.ts'
+import { viewerFor } from './model/archive.ts'
 import { Problem, required, root, Store } from './store.ts'
 import { frameAncestors } from './embedding.ts'
 
@@ -90,7 +92,7 @@ export async function stage(store: Store, sourceId: string, directory: string) {
 }
 
 export async function sendAsset(store: Store, req: Request, res: Response,
-  asset: string, file: string, allowDownload: boolean, reviewTour?: Buffer) {
+  asset: string, file: string, allowDownload: boolean, info: PlanInfo, review = false) {
   const bundled = asset.startsWith('heights-')
   const storage = bundled ? undefined : store.storage
   const prefix = 'models/' + asset + '/'
@@ -105,7 +107,8 @@ export async function sendAsset(store: Store, req: Request, res: Response,
   if (file === 'download' && !allowDownload) throw new Problem(403, 'Approve the tour to download it.')
   const path = join(folder, 'tour.html.gz')
   if (!storage && !existsSync(path)) throw new Problem(404, 'Tour unavailable.')
-  const input = reviewTour ? Readable.from([reviewTour])
+  const viewer = await viewerFor(store, asset, info, review)
+  const input = viewer ? Readable.from([viewer])
     : storage ? await storage.stream(prefix + 'tour.html.gz') : createReadStream(path)
   if (file === 'download') res.attachment('planstead-' + asset + '.html')
   res.type('html')

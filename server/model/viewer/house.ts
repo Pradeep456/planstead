@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { Floor, Home, Opening, Rect } from '../types.ts'
+import type { Entrance, Floor, Home, Opening, Rect, TourFloor } from '../types.ts'
 import { batch, type Maps, Shapes } from './materials.ts'
 import { furnish } from './furniture.ts'
 
@@ -22,7 +22,7 @@ function windowFrame(frame: Shapes, width: number, sill: number, lintel: number,
   }
 }
 
-function opening(house: Shapes, [kind, x, z, u, v]: Opening, height: number) {
+function opening(house: Shapes, [kind, x, z, u, v]: Opening, height: number, swinging: boolean) {
   const vertical = u - x < v - z
   const width = vertical ? v - z : u - x
   const depth = vertical ? u - x : v - z
@@ -48,7 +48,7 @@ function opening(house: Shapes, [kind, x, z, u, v]: Opening, height: number) {
     frame.box('trim', side * (width / 2 + .02), 0, 0, .17, lintel, depth + .14)
   }
   frame.box('trim', 0, lintel - .05, 0, width + .21, .19, depth + .14)
-  if (kind === 'entry') {
+  if (kind === 'entry' && !swinging) {
     frame.box('deep', 0, 0, 0, width - .12, lintel, .18)
     for (let i = 0; i < 4; i++) frame.box('deep', 0, .21 + i * 1.65, 0, width - .55, 1.47, .26)
     frame.box('brass', width * .38, 2.58, -.17, .08, 1.14, .09)
@@ -57,6 +57,54 @@ function opening(house: Shapes, [kind, x, z, u, v]: Opening, height: number) {
     frame.box('edge', 0, 0, 0, width - .05, lintel, .1)
     for (let i = 0; i < 5; i++) frame.box('trim', 0, lintel * i / 5, 0, width - .15, lintel / 5 - .04, .16)
   }
+}
+
+// Local +Z faces the visitor. Keep the leaf in a separate batch so only
+// its hinge moves, independently of the frame and the rest of the house.
+function frontDoor(group: THREE.Group, floor: Floor, entrance: Entrance, maps: Maps) {
+  const [, x, z, u, v] = floor.openings[entrance.opening]
+  const span = Math.max(u - x, v - z)
+  const depth = Math.min(u - x, v - z)
+  const width = Math.min(3.6, span - .18)
+  const [dx, dz] = entrance.inward
+  const frame = new THREE.Group()
+  frame.position.set(entrance.path[0][0], 0, entrance.path[0][1])
+  frame.rotation.y = Math.atan2(-dx, -dz)
+  group.add(frame)
+
+  const surround = new Shapes()
+  // A small landing for the approach, outside the walkable floor outline.
+  surround.box('stone', 0, -.21, 4.8, 15, .2, 10)
+  surround.box('timber', 0, .002, 0, span, .045, depth + .28)
+  surround.box('edge', 0, 0, 1.58, width + .22, .03, 1.86)
+  surround.box('linen', 0, .03, 1.58, width + .07, .014, 1.71)
+  for (const side of [-1, 1]) {
+    const trim = (span - width) / 2
+    surround.box('timber', side * (width + trim) / 2, 0, 0, trim, 6.84, depth)
+    surround.box('walnut', side * (span / 2 + .045), 0, depth / 2 + .09, .24, 7.02, .16)
+    if (trim > .3) {
+      surround.box('walnut', side * (width + trim) / 2, .15, depth / 2, trim - .12, 6.51, .06)
+    }
+  }
+  surround.box('walnut', 0, 6.76, depth / 2 + .09, span + .33, .26, .16)
+  surround.box('charcoal', 0, 7.36, depth / 2 + .12, 1.42, .21, .25)
+  surround.box('glow', 0, 7.32, depth / 2 + .14, 1.26, .06, .2)
+  frame.add(batch(surround, maps, floor, false))
+
+  const leaf = new Shapes()
+  leaf.box('timber', width / 2, .05, 0, width, 6.72, .16)
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 5; i++) {
+      leaf.box('walnut', width / 2, .12 + i * 1.32, side * .08, width - .13, 1.296, .06)
+    }
+    leaf.box('charcoal', width - .38, 2.35, side * .12, .19, 1.9, .04)
+    for (const y of [2.56, 3.97]) leaf.box('brass', width - .38, y, side * .22, .07, .08, .21)
+    leaf.box('brass', width - .38, 2.45, side * .33, .09, 1.72, .09, .025)
+  }
+  const hinge = batch(leaf, maps, floor, false)
+  hinge.position.x = -width / 2
+  frame.add(hinge)
+  return hinge
 }
 
 function staircase(scene: Shapes, [x, z, u, v]: Rect, upstairs: boolean) {
@@ -98,7 +146,7 @@ function staircase(scene: Shapes, [x, z, u, v]: Rect, upstairs: boolean) {
   }
 }
 
-function shell(floor: Floor, upstairs: boolean, cutaway: boolean) {
+function shell(floor: Floor, upstairs: boolean, cutaway: boolean, entrance?: Entrance) {
   const scene = new Shapes()
   const { stairs } = floor
   const height = cutaway ? 3.52 : floor.height
@@ -120,7 +168,7 @@ function shell(floor: Floor, upstairs: boolean, cutaway: boolean) {
     if (cutaway) scene.panel('edge', wall, height, .035)
     scene.panel('trim', [x - .04, z - .04, u + .04, v + .04], 0, .41)
   }
-  for (const entry of floor.openings) opening(scene, entry, height)
+  floor.openings.forEach((entry, i) => opening(scene, entry, height, i === entrance?.opening))
   if (stairs) staircase(scene, stairs, upstairs)
   return scene
 }
@@ -170,14 +218,17 @@ function decorate(interior: Shapes, floor: Floor) {
   }
 }
 
-export function buildLevel(floor: Floor, upstairs: boolean, furnished: boolean, maps: Maps, cutaway: boolean) {
-  const interior = shell(floor, upstairs, cutaway)
+export function buildLevel(floor: TourFloor, upstairs: boolean, furnished: boolean, maps: Maps, cutaway: boolean) {
+  const entrance = !upstairs && !cutaway ? floor.entrance : undefined
+  const interior = shell(floor, upstairs, cutaway, entrance)
   if (furnished) furnish(interior, floor)
   if (!cutaway) {
     if (furnished) decorate(interior, floor)
     interior.group.add(roof(floor, furnished).group)
   }
-  return batch(interior, maps, floor, furnished)
+  const group = batch(interior, maps, floor, furnished)
+  const hinge = entrance && frontDoor(group, floor, entrance, maps)
+  return { group, hinge }
 }
 
 export function lighting(scene: THREE.Scene, preset?: Home['lighting']) {

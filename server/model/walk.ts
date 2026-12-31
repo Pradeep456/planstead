@@ -1,14 +1,15 @@
-import type { Floor, Rect } from './types.ts'
+import type { Floor, Opening, Rect } from './types.ts'
 
 export function contains([x0, y0, x1, y1]: Rect, x: number, y: number) {
   return x >= x0 && x <= x1 && y >= y0 && y <= y1
 }
 
-export function walkTest(floor: Floor, furnished: boolean) {
+export function walkTest(floor: Floor, furnished: boolean, openEntry?: Opening) {
   const blockers = [...floor.walls]
   if (floor.stairs) blockers.push(floor.stairs)
-  for (const [kind, ...bounds] of floor.openings) {
-    if (kind !== 'door') blockers.push(bounds)
+  for (const opening of floor.openings) {
+    const [kind, ...bounds] = opening
+    if (kind !== 'door' && !(kind === 'entry' && opening === openEntry)) blockers.push(bounds)
   }
   if (furnished) {
     for (const [name, x, y, u, v] of floor.items) {

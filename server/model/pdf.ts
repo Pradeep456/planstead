@@ -1,6 +1,6 @@
 import type { Drawing, PlanInfo } from '../../shared.ts'
 import type { Gemini } from '../gemini.ts'
-import { offlineTour } from './convert.ts'
+import { offlineTour } from './archive.ts'
 import { locateDrawing, renderSheet } from './pdfSheet.ts'
 import { tracePdf } from './pdfFloor.ts'
 import { thumbnail } from './thumbnail.ts'
@@ -29,6 +29,7 @@ export async function pdfPreview(gemini: Gemini, pdf: Buffer, drawing: Drawing) 
   const variant = sheet.variant.trim()
   const identifier = variant && !drawing.name.toLowerCase().includes(variant.toLowerCase()) ? variant + ' · ' : ''
   const info: PlanInfo = {
+    tourVersion: 2,
     name: drawing.name, sqft: schedule.carpet && !areas ? 0 : sqft, areas, ...counts(drawing),
     facing: drawing.name.match(/\b(north|south|east|west)[ -]facing\b/i)?.[1],
     rooms: drawing.rooms.filter(room => room.value),

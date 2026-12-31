@@ -26,7 +26,13 @@ export type Layout = {
 export type Calibration = Layout & { pixelsPerFoot: number; stairs: Rect }
 export type Floor = Layout & { walls: Rect[] }
 export type Position = [x: number, z: number]
-export type TourFloor = Floor & { routes: Position[][] }
+export type Entrance = {
+  opening: number
+  inward: Position
+  // Threshold, first standing position inside, then the route to room zero.
+  path: Position[]
+}
+export type TourFloor = Floor & { routes: Position[][]; entrance?: Entrance }
 export type Profile = {
   info: PlanInfo
   levels: [Calibration, Calibration]

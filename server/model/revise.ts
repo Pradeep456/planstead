@@ -1,30 +1,10 @@
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { promisify } from 'node:util'
-import { gunzip } from 'node:zlib'
-import type { PlanInfo, ReviewChange, ReviewPoint } from '../../shared.ts'
-import { Problem, type Store } from '../store.ts'
-import { offlineTour } from './convert.ts'
+import type { ReviewChange, ReviewPoint } from '../../shared.ts'
+import { Problem } from '../store.ts'
+import { offlineTour } from './archive.ts'
 import { withRoutes } from './guide.ts'
 import { thumbnail } from './thumbnail.ts'
 import type { Floor, Home, Position, Rect } from './types.ts'
 import { bounds, contains } from './walk.ts'
-
-const decompress = promisify(gunzip)
-
-// Planstead's generated tours already contain the exact walkable geometry.
-// Discard the executable viewer, third-party assets and any unrelated fields.
-export async function loadHome(store: Store, asset: string, info: PlanInfo): Promise<Home | undefined> {
-  if (!info.modelNote || asset.startsWith('heights-')) return
-  const path = 'models/' + asset + '/tour.html.gz'
-  const bytes = store.storage ? await store.readFile(path) : await readFile(join(store.dir, path))
-  const html = await decompress(bytes, { maxOutputLength: 80 * 1024 * 1024 })
-  const payload = html.toString().match(/<script id="data" type="application\/json">([\s\S]*?)<\/script>/)
-  if (!payload) return
-  const { floors, lighting }: Home = JSON.parse(payload[1])
-  if (!floors?.length || !floors.every(floor => floor.rooms?.length && floor.routes && floor.slabs)) return
-  return { info, floors, lighting }
-}
 
 export const operations = [
   'bright', 'warm', 'soft', 'oak', 'stone', 'remove', 'shrink', 'turn', 'window', 'slider', 'glass', 'partition'
@@ -186,6 +166,7 @@ export function applyEdits(home: Home, edits: Edit[]): Home {
   }
   try {
     revised.floors = revised.floors.map(withRoutes)
+    if (home.floors[0].entrance && !revised.floors[0].entrance) throw new Error('Blocked entrance')
   } catch {
     throw new Problem(422, 'These changes block a room or walking route. Move the pin or remove a change and retry.')
   }

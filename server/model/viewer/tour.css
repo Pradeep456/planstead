@@ -58,6 +58,11 @@ header {
   display: grid; justify-items: center; gap: 10px; white-space: nowrap;
 }
 #hint { padding: 7px 14px; font-size: 12px; background: #1d2b25d1; pointer-events: none; }
+#enter {
+  background: var(--paper); color: var(--ink); font-size: 16px; min-height: 50px;
+  padding-inline: 24px 18px; gap: 10px; box-shadow: 0 6px 30px #17271e4a;
+}
+#enter:hover { background: #ffe0b6; }
 #stairs { background: var(--paper); color: var(--ink); }
 #step, #zoom { position: absolute; right: var(--edge); bottom: var(--foot); padding: 4px; gap: 0; }
 #prev, #minus, #plus { padding-inline: 10px; min-width: 38px; }

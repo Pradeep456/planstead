@@ -1,9 +1,9 @@
 import * as THREE from 'three'
-import type { Home } from '../types.ts'
+import type { Home, Position } from '../types.ts'
 import { walkTest } from '../walk.ts'
 import { loadTextures } from './materials.ts'
 import { buildLevel, lighting } from './house.ts'
-import { eyeCamera, overhead, viewpoint, type Pose } from './camera.ts'
+import { entranceView, eyeCamera, overhead, viewpoint, type Pose } from './camera.ts'
 import { bindControls, element, minimap, showIcons } from './controls.ts'
 import { contactShadows } from './light.ts'
 
@@ -27,13 +27,17 @@ async function start() {
   element('floors').hidden = !multiple
   element('switch-help').hidden = !multiple
   element('furniture').hidden = !floors.some(f => f.items.length)
-  let level = 0, room = multiple ? 1 : 0
+  const entrance = floors[0].entrance
+  let atDoor = !!entrance
+  let entering = false
+  let progress = 0
+  let level = 0, room = 0
   let floor = floors[level]
   let furnished = true
   let mode: Mode = 'walk'
   let pose: Pose = viewpoint(floor.rooms[room])
   let canStand = walkTest(floor, furnished)
-  let shell: THREE.Group | undefined
+  let shell: ReturnType<typeof buildLevel> | undefined
   let built = ''
   let zoom = 1, orbit = -.32, elevation = 1.01
   let camera: THREE.OrthographicCamera | THREE.PerspectiveCamera
@@ -72,8 +76,8 @@ async function start() {
     const key = [level, furnished, mode === 'walk'].join('-')
     if (key === built) return
     if (shell) {
-      scene.remove(shell)
-      shell.traverse(mesh => {
+      scene.remove(shell.group)
+      shell.group.traverse(mesh => {
         if (!(mesh instanceof THREE.Mesh)) return
         mesh.geometry.dispose()
         mesh.material.aoMap?.dispose()
@@ -81,11 +85,11 @@ async function start() {
       })
     }
     shell = buildLevel(floor, level === 1, furnished, maps, mode !== 'walk')
-    scene.add(shell)
+    scene.add(shell.group)
     scene.background = mode === 'walk' ? maps.meadow : null
     built = key
     canStand = walkTest(floor, furnished)
-    if (!canStand(pose.x, pose.z)) pose = viewpoint(floor.rooms[room])
+    if (!atDoor && !canStand(pose.x, pose.z)) pose = viewpoint(floor.rooms[room])
   }
 
   function render(still: boolean) {
@@ -97,12 +101,17 @@ async function start() {
     const width = Math.round(w * pixelRatio), height = Math.round(h * pixelRatio)
     if (view.width !== width || view.height !== height) renderer.setSize(width, height, false)
     if (mode === 'walk') {
+      if (shell?.hinge && entrance) {
+        const arrival = entranceView(entrance, progress)
+        shell.hinge.rotation.y = atDoor ? arrival.angle : 0
+        if (atDoor) pose = arrival.pose
+      }
       camera = eyeCamera(pose, aspect)
       if (floor.stairs && multiple) {
         const [x, z, , v] = floor.stairs
-        stairs.hidden = playing || Math.abs(pose.x - x) > 4 || pose.z < z - 2 || pose.z > v + 2
+        stairs.hidden = atDoor || playing || Math.abs(pose.x - x) > 4 || pose.z < z - 2 || pose.z > v + 2
       }
-      minimap(floor, pose)
+      if (!atDoor) minimap(floor, pose)
     } else {
       const pad = Math.min(.87, (h - (w < 580 ? 215 : 160)) / h)
       camera = overhead(floor, aspect, mode === 'plan' ? 0 : orbit,
@@ -124,17 +133,18 @@ async function start() {
 
   function label() {
     const name = floor.rooms[room][0]
-    rooms.value = level + '-' + room
-    element('room').textContent = mode === 'walk' ? name : floor.label
+    rooms.value = atDoor ? 'entrance' : level + '-' + room
+    element('room').textContent = mode !== 'walk' ? floor.label : atDoor ? 'Main entrance' : name
     const detail = info.rooms.find(r => r.label === name)
-    element('dimension').textContent = mode === 'walk' ? (detail?.value || floor.label) : 'Choose a room'
+    element('dimension').textContent = mode !== 'walk' ? 'Choose a room' : atDoor ? '' : (detail?.value || floor.label)
   }
 
   function update() {
     const walk = mode === 'walk'
     document.body.classList.toggle('overhead', !walk)
-    element('map').hidden = element('move').hidden = !walk || playing
-    element('step').hidden = !walk || playing
+    element('enter').hidden = !walk || !atDoor || entering || pinning
+    element('map').hidden = element('move').hidden = !walk || playing || atDoor
+    element('step').hidden = !walk || playing || atDoor
     element('zoom').hidden = walk
     stairs.hidden = true
     stairs.textContent = level ? 'Go downstairs' : 'Go upstairs'
@@ -146,7 +156,7 @@ async function start() {
     element('tour').querySelector('i')!.dataset.icon = playing ? 'stop' : 'play'
     showIcons()
     const hint = element('hint')
-    hint.hidden = playing
+    hint.hidden = playing || (walk && atDoor && !pinning)
     hint.textContent = pinning ? 'Tap a spot to comment' : walk ? 'WASD to walk  ·  Drag to look around' :
       mode === 'plan' ? 'Select a spot to walk there' : 'Drag to rotate  ·  Select a spot to enter'
     label()
@@ -154,14 +164,18 @@ async function start() {
   }
 
   function stop() {
-    if (!playing) return
+    if (!playing && !entering) return
     cancelAnimationFrame(tourFrame)
     playing = false
+    entering = false
+    progress = 0
     update()
   }
 
-  function enter(index: number, target: number, nextMode: Mode = 'walk') {
+  function enter(index: number, target: number, nextMode: Mode = 'walk', fromDoor = false) {
     clearMark()
+    atDoor = fromDoor
+    progress = 0
     level = index
     room = target
     floor = floors[level]
@@ -197,6 +211,10 @@ async function start() {
 
   function move(forward: number, right: number, seconds: number) {
     if (mode !== 'walk') return
+    if (atDoor) {
+      if (forward > 0 && !pinning) openDoor()
+      return
+    }
     stop()
     const length = seconds * 5 / Math.max(1, Math.hypot(forward, right))
     const dx = (right * Math.cos(pose.yaw) - forward * Math.sin(pose.yaw)) * length
@@ -217,6 +235,7 @@ async function start() {
   }
 
   function drag(dx: number, dy: number) {
+    if (mode === 'walk' && atDoor) return
     stop()
     if (mode === 'walk') {
       pose.yaw += dx * .005
@@ -229,16 +248,22 @@ async function start() {
   }
 
   function tap(x: number, y: number) {
+    if (mode === 'walk' && atDoor && !pinning) return openDoor()
     if ((mode === 'walk' && !pinning) || !camera) return
     const ray = new THREE.Raycaster()
     ray.setFromCamera(new THREE.Vector2(x / view.clientWidth * 2 - 1, 1 - y / view.clientHeight * 2), camera)
     if (pinning && shell) {
-      const hit = ray.intersectObject(shell, true)[0]
+      const hit = ray.intersectObject(shell.group, true)[0]
       if (!hit) return
       stop()
       pinning = false
       view.style.cursor = ''
       const { point } = hit
+      if (atDoor && mode !== 'walk') {
+        atDoor = false
+        room = closest(point.x, point.z)
+        pose = viewpoint(floor.rooms[room])
+      }
       mark(point)
       notify('review:pin', [point.x, point.z])
       update()
@@ -260,18 +285,52 @@ async function start() {
     redraw()
   }
 
-  // Turn along the short arc at corners, then face the photographed side of
-  // the room during each stop. The stair landing switches the active storey.
+  function openDoor() {
+    if (!atDoor || !entrance || entering) return
+    const entry = entrance
+    entering = true
+    update()
+    const start = performance.now() + (playing ? 650 : 0)
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+    function frame(time: number) {
+      progress = reduced ? 1 : clamp((time - start) / 3200, 0, 1)
+      if (progress < 1) {
+        redraw()
+        tourFrame = requestAnimationFrame(frame)
+        return
+      }
+      pose = entranceView(entry, 1).pose
+      atDoor = entering = false
+      room = closest(pose.x, pose.z)
+      update()
+      notify('review:room')
+      if (playing) follow(entry.path)
+      else if (!review) view.focus()
+    }
+    tourFrame = requestAnimationFrame(frame)
+  }
+
   function guide() {
     if (playing) return stop()
+    stop()
     playing = true
-    enter(0, 0)
+    enter(0, 0, 'walk', !!entrance)
+    if (entrance) {
+      notify('review:entrance')
+      return openDoor()
+    }
     notify('review:room')
-    let previous = performance.now(), pause = 2.4, waypoint = 1
+    follow()
+  }
+
+  // The approach joins the existing tour at room zero. Keep room indices
+  // stable for review pins and for the route between every pair of stops.
+  function follow(approach?: Position[]) {
+    let previous = performance.now(), pause = approach ? 0 : 2.4, waypoint = approach ? 2 : 1
     function frame(time: number) {
       const elapsed = Math.min((time - previous) / 1000, .18)
       previous = time
-      const path = floor.routes[room]
+      const path = approach ?? floor.routes[room]
       let target = viewpoint(floor.rooms[room])
       if (pause > 0) pause -= elapsed
       else if (!path) {
@@ -289,7 +348,8 @@ async function start() {
         pose.z += (z - pose.z) * fraction
         if (fraction === 1 && ++waypoint >= path.length) {
           waypoint = 1
-          room++
+          room = approach ? 0 : room + 1
+          approach = undefined
           pause = 2.4
           label()
           notify('review:room')
@@ -304,6 +364,8 @@ async function start() {
     tourFrame = requestAnimationFrame(frame)
   }
 
+  element('enter').onclick = openDoor
+  if (entrance) rooms.append(new Option('Main entrance', 'entrance'))
   floors.forEach((f, index) => {
     const group = document.createElement('optgroup')
     group.label = f.label
@@ -311,6 +373,12 @@ async function start() {
     rooms.append(group)
   })
   rooms.onchange = () => {
+    if (rooms.value === 'entrance') {
+      stop()
+      enter(0, 0, 'walk', true)
+      notify('review:entrance')
+      return
+    }
     const [index, i] = rooms.value.split('-').map(Number)
     jump(index, i)
   }
@@ -353,6 +421,11 @@ async function start() {
     window.addEventListener('message', event => {
       if (event.source !== parent || event.origin !== host || !event.data) return
       const { type, active, point, region } = event.data
+      if (type === 'review:entrance' && entrance) {
+        stop()
+        enter(0, 0, 'walk', true)
+        return
+      }
       if (type === 'review:mode') {
         const next = event.data.mode
         if (next === 'walk' || next === 'doll' || next === 'plan') changeMode(next)

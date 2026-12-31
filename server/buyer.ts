@@ -112,8 +112,8 @@ export function buyerRoutes(router: Router, store: Store) {
 
   router.get('/s/:key/plans/:id/:file', async (req, res) => {
     const { marks } = await resolveShare(store, req.params.key)
-    const asset = required(marks.get(req.params.id)).asset
-    await sendAsset(store, req, res, asset, req.params.file, false)
+    const { asset, plan } = required(marks.get(req.params.id))
+    await sendAsset(store, req, res, asset, req.params.file, false, plan)
   })
 
   chatRoutes(router, store, key => resolveShare(store, key))

@@ -5,7 +5,7 @@ import { withRoutes } from './guide.ts'
 import { dimensionsInFeet } from './dimensions.ts'
 import type { Sheet } from './pdfSheet.ts'
 import { wallRuns } from './trace.ts'
-import type { Floor, Item, Position, Rect, View } from './types.ts'
+import type { Floor, Item, Opening, Position, Rect, View } from './types.ts'
 import { walkTest } from './walk.ts'
 
 const unreadable = () => new Problem(422,
@@ -85,14 +85,21 @@ function footprint(gray: Uint8Array, stride: number, bounds: Rect, scale: number
 // Follow exposed slab edges and close only the gaps along the perimeter.
 // Interior gaps stay open so the route check can use the drawing's doorways.
 function enclose(floor: Floor, entry: Position | undefined) {
+  const candidates: { opening: Opening; distance: number }[] = []
   function edge(vertical: boolean, at: number, start: number, end: number) {
     let cursor = start
     function gap(until: number) {
       const length = until - cursor
       if (length < .1) return
       const box: Rect = vertical ? [at - .16, cursor, at + .16, until] : [cursor, at - .16, until, at + .16]
-      const door = entry && Math.hypot((box[0] + box[2]) / 2 - entry[0], (box[1] + box[3]) / 2 - entry[1]) < 2
-      floor.openings.push([length < 1.6 ? 'closed' : door ? 'entry' : 'window', ...box])
+      const opening: Opening = [length < 1.6 ? 'closed' : 'window', ...box]
+      floor.openings.push(opening)
+      if (!entry || length < 2 || length > 8) return
+      const across = Math.abs(entry[vertical ? 0 : 1] - at)
+      const along = Math.abs(entry[vertical ? 1 : 0] - (cursor + until) / 2)
+      if (across <= 2 && along <= length / 2 + .5) {
+        candidates.push({ opening, distance: Math.hypot(across, along) })
+      }
     }
     const spans: Position[] = []
     for (const [x, y, u, v] of floor.walls) {
@@ -117,6 +124,10 @@ function enclose(floor: Floor, entry: Position | undefined) {
       }
     }
   })
+  // A marker near a corner can be close to several gaps. Only mark one
+  // entrance when the drawing clearly favors it.
+  const [best, next] = candidates.sort((a, b) => a.distance - b.distance)
+  if (best && (!next || next.distance - best.distance > .5)) best.opening[0] = 'entry'
 }
 
 function addFurniture(floor: Floor, sheet: Sheet, point: (coords: number[]) => Position) {
@@ -222,7 +233,12 @@ export async function tracePdf(image: Buffer, sheet: Sheet, drawing: Drawing) {
   for (;;) {
     try {
       floor.rooms = cameras(floor, stops)
-      return withRoutes(floor)
+      const tour = withRoutes(floor)
+      if (floor.items.length && !tour.entrance && floor.openings.some(o => o[0] === 'entry')) {
+        const shell = withRoutes({ ...floor, items: [] })
+        if (shell.entrance) return shell
+      }
+      return tour
     } catch {
       if (!floor.items.length) throw unreadable()
       floor.items = []

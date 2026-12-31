@@ -51,6 +51,11 @@ function Walkthrough({ base, review, focus, point, select }: {
         return
       }
       const other = sender === current.current?.contentWindow ? original : current
+      if (data?.type === 'review:entrance') {
+        select(undefined, true)
+        other.current?.contentWindow?.postMessage({ type: 'review:entrance' }, '*')
+        return
+      }
       // Changing cameras keeps the selected pin or highlighted edit in place.
       if (data?.type === 'review:mode') {
         other.current?.contentWindow?.postMessage({ type: 'review:mode', mode: data.mode }, '*')

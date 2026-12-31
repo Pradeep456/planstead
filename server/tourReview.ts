@@ -3,9 +3,8 @@ import { z } from 'zod'
 import type { BuilderPlan, PlanInfo, ReviewTurn, TourReview } from '../shared.ts'
 import { signedInBuilder } from './auth.ts'
 import { savePreview, sendAsset } from './files.ts'
-import { offlineTour } from './model/convert.ts'
-import { thumbnail } from './model/thumbnail.ts'
-import { applyEdits, loadHome, rebuild, type Edit } from './model/revise.ts'
+import { loadHome } from './model/archive.ts'
+import { applyEdits, rebuild, type Edit } from './model/revise.ts'
 import type { Home } from './model/types.ts'
 import { discuss } from './reviewChat.ts'
 import { digest, generationTimeout, Problem, required, type Store } from './store.ts'
@@ -138,11 +137,7 @@ export function tourReviewRoutes(router: Router, store: Store) {
     const review = await load(store, owner, req.params.id)
     const asset = required([review.asset, review.original].find(key => key && digest(key) === req.params.key) || undefined)
     const info = asset === review.asset ? review.info : JSON.parse(review.originalInfo!)
-    const home = req.params.file === 'tour' ? await loadHome(store, asset, info) : undefined
-    // Rebundle the builder viewer from the saved floor data. Even tours made
-    // before in-scene comments existed can report a pin without a new upload.
-    const viewer = home && await offlineTour(home, await thumbnail(home.floors, false), true)
-    await sendAsset(store, req, res, asset, req.params.file, false, viewer)
+    await sendAsset(store, req, res, asset, req.params.file, false, info, true)
   })
 
   router.post(`${path}/ask`, async (req, res) => {

@@ -198,7 +198,7 @@ export function builderRoutes(router: Router, store: Store) {
   router.get('/plans/:id/:file', async (req, res) => {
     const account = req.params.file === 'download' ? await signedInBuilder(store, req) : await signedIn(store, req)
     const plan = await store.plan(account.id, req.params.id)
-    await sendAsset(store, req, res, plan.asset, req.params.file, plan.status === 'approved')
+    await sendAsset(store, req, res, plan.asset, req.params.file, plan.status === 'approved', JSON.parse(plan.info))
   })
 
   router.patch('/leads/:id', async (req, res) => {

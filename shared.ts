@@ -86,6 +86,7 @@ export type PlanInfo = {
   facing?: string
   rooms: Detail[]
   modelNote?: string
+  tourVersion?: number
   page?: number
   areas?: { carpet: number; balcony: number; common: number; external: number; saleable: number }
 }
