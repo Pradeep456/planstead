@@ -778,11 +778,16 @@ test('a selected PDF layout creates one private preview and requires separate to
       assert.equal(files.length, 1)
       assert.ok(expected.equals(files[0].bytes))
       assert.doesNotMatch(text, /East/)
-      return { reply: 'The drawing has a central doorway.', suggestions: [] }
+      const { openingNotes } = JSON.parse(text)
+      assert.equal(openingNotes, west.openings)
+      return { reply: 'The drawing shows sliding glass doors at this opening.', suggestions: [] }
     }
   }
   const chat = await owner(route + '/revision/ask', { version: 0, message: 'What does the drawing show?' })
   assert.equal(chat.turns[0].reference, west.reference)
+  assert.ok(chat.turns[0].reply.includes(west.openings))
+  assert.doesNotMatch(chat.turns[0].reply, /glass|sliding/i)
+  assert.match(chat.turns[0].reply, /material/i)
   assert.deepEqual(chat.changes, [])
   await owner(route + '/review', { decision: 'approved', version: chat.version })
   const approved = await owner(review, {})
